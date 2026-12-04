@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import socket
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -59,13 +60,13 @@ class VMEvidence:
 
 
 REMOTE_SCRIPT = r"""
-printf '%s\n' '===HOSTNAME==='
+printf '\n%s\n' '===HOSTNAME==='
 hostname 2>/dev/null
-printf '%s\n' '===BASH_HISTORY==='
+printf '\n%s\n' '===BASH_HISTORY==='
 cat "$HOME/.bash_history" 2>/dev/null
-printf '%s\n' '===ZSH_HISTORY==='
+printf '\n%s\n' '===ZSH_HISTORY==='
 cat "$HOME/.zsh_history" 2>/dev/null
-printf '%s\n' '===AI_TOOLS==='
+printf '\n%s\n' '===AI_TOOLS==='
 for p in .aider.conf.yml .aider.chat.history.md .config/github-copilot .chatgpt .config/openai .config/shell_gpt .config/sgpt .tgpt .ollama; do
   [ -e "$HOME/$p" ] && echo "存在配置/目录 ~/$p"
 done
@@ -73,9 +74,9 @@ for c in codex claude aider sgpt tgpt chatgpt ollama gemini copilot gh-copilot l
   command -v "$c" >/dev/null 2>&1 && echo "已安装命令 $c ($(command -v $c))"
 done
 (pip list 2>/dev/null; pip3 list 2>/dev/null) | grep -iE '^(openai|anthropic|langchain|zhipuai|dashscope|shell-gpt|aider-chat|llm) ' | sort -u | sed 's/^/pip 包 /'
-printf '%s\n' '===NOW==='
+printf '\n%s\n' '===NOW==='
 date +%s
-printf '%s\n' '===AGENT==='
+printf '\n%s\n' '===AGENT==='
 for d in .claude .codex .cursor-server .vscode-server .gemini .aider .continue .cline .windsurf-server; do
   [ -e "$HOME/$d" ] && echo "AGENT_DIR|~/$d|$(stat -c %Y "$HOME/$d" 2>/dev/null)"
 done
@@ -89,12 +90,12 @@ ps -eo etimes=,args= 2>/dev/null | grep -iE 'claude|codex|aider|copilot|cline|ge
 for f in "$HOME/.local/share/nano/search_history" "$HOME/.nano/search_history" "$HOME/.local/share/nano/filepos_history"; do
   [ -e "$f" ] && echo "EDITOR|nano|$(stat -c %Y "$f")"
 done
-printf '%s\n' '===APT==='
+printf '\n%s\n' '===APT==='
 zcat /var/log/apt/history.log.1.gz 2>/dev/null | tail -n 3000
 cat /var/log/apt/history.log 2>/dev/null
-printf '%s\n' '===LAST==='
+printf '\n%s\n' '===LAST==='
 last -F -w -i 2>/dev/null | head -n 300
-printf '%s\n' '===SCRIPTS==='
+printf '\n%s\n' '===SCRIPTS==='
 find "$HOME" -maxdepth 3 -type f \( -name '*.sh' -o -name '*.py' -o -name '*.conf' -o -name '*.yml' -o -name '*.yaml' \) \
   -not -path '*/.*' -mtime -60 2>/dev/null | head -n 8 | while read f; do
   echo "##### FILE: $f"
@@ -155,11 +156,14 @@ def _sections(text: str) -> dict:
     name = None
     buf = []
     for line in text.splitlines():
-        m = re.match(r"^===([A-Z_]+)===$", line.strip())
+        # 上一段最后一行没有换行时，标记会粘在行尾（如 "tail -n 30 x.log===ZSH_HISTORY==="）
+        m = re.match(r"^(.*?)===([A-Z_]+)===$", line.strip())
         if m:
+            if m.group(1) and name:
+                buf.append(m.group(1))
             if name:
                 result[name] = "\n".join(buf).strip()
-            name = m.group(1)
+            name = m.group(2)
             buf = []
         elif name:
             buf.append(line)
@@ -168,15 +172,26 @@ def _sections(text: str) -> dict:
     return result
 
 
-def _parse_auth(auth_raw: str, username: str, cutoff: float | None):
-    """返回 (sudo 终端格式行, 操作方式证据行)。"""
+SELF_TOLERANCE = 120   # 与本系统历次检测时间相差 2 分钟内的登录视为系统自己的检测
+
+
+def _is_self(ts: str, cutoff: float | None, self_times: list[float]) -> bool:
+    e = _epoch(ts)
+    if cutoff is not None and e >= cutoff:
+        return True
+    return any(abs(e - t) <= SELF_TOLERANCE for t in self_times)
+
+
+def _parse_auth(auth_raw: str, username: str, cutoff: float | None, self_times: list[float] | None = None):
+    """返回 (sudo 终端格式行, 操作方式证据行)。self_times：本系统以往检测这台虚拟机的时间（已换算成虚拟机时钟）。"""
     sudo_lines, mode = [], []
     opened: dict[str, str] = {}
+    self_times = self_times or []
     for line in auth_raw.splitlines():
         ts = _auth_ts(line)
         if not ts:
             continue
-        mine = cutoff is not None and _epoch(ts) >= cutoff
+        mine = _is_self(ts, cutoff, self_times)
         s = SUDO_LINE.search(line)
         if s and "COMMAND=" in line:
             if mine or s.group("user") != username:
@@ -197,7 +212,8 @@ def _parse_auth(auth_raw: str, username: str, cutoff: float | None):
             mode.append("SSH_LOGIN|%s|%s" % (ts, ip.group(1) if ip else ""))
         elif ("session opened for user %s" % username) in msg:
             opened[pid] = ts
-        elif ("session closed for user %s" % username) in msg and pid in opened:
+        elif ("session closed for user %s" % username) in msg and pid in opened \
+                and not _is_self(opened[pid], cutoff, self_times):
             start = opened.pop(pid)
             mode.append("SSH_SESSION|%s|%d" % (start, max(0, int(_epoch(ts) - _epoch(start)))))
     return sudo_lines, mode
@@ -266,7 +282,9 @@ def _run(client: paramiko.SSHClient, script: str, timeout: int, stdin_text: str 
 
 
 def collect_vm_evidence(host: str, port: int, username: str, password: str,
-                        timeout: int = 15) -> VMEvidence:
+                        timeout: int = 15, self_times: list[float] | None = None) -> VMEvidence:
+    """self_times：本系统以前检测这台虚拟机的时间（服务器 epoch），用来排除系统自己留下的登录记录。"""
+    local_now = time.time()
     client = _connect(host, port, username, password, timeout)
     try:
         try:
@@ -286,6 +304,9 @@ def collect_vm_evidence(host: str, port: int, username: str, password: str,
     except ValueError:
         now = 0.0
     cutoff = now - OUR_WINDOW_SECONDS if now else None
+    # 虚拟机时钟可能和服务器不一致：按本次的时差把历次检测时间换算到虚拟机时钟
+    offset = (now - local_now) if now else 0.0
+    vm_self_times = [t + offset for t in (self_times or [])]
 
     ev = VMEvidence(hostname=parts.get("HOSTNAME", "").strip())
     chunks = []
@@ -297,7 +318,7 @@ def collect_vm_evidence(host: str, port: int, username: str, password: str,
         chunks.append("# ---- zsh history ----\n" + zsh)
     ev.history = "\n".join(chunks).strip()
 
-    sudo_lines, mode = _parse_auth(auth_raw, username, cutoff)
+    sudo_lines, mode = _parse_auth(auth_raw, username, cutoff, vm_self_times)
     ev.sudo_log = "\n".join(sudo_lines)
     mode += _parse_last(parts.get("LAST", ""), username, cutoff)
     mode += _parse_apt(parts.get("APT", ""))
@@ -318,6 +339,7 @@ def collect_vm_evidence(host: str, port: int, username: str, password: str,
     return ev
 
 
-def fetch_vm_log(host: str, port: int, username: str, password: str, timeout: int = 15) -> str:
+def fetch_vm_log(host: str, port: int, username: str, password: str, timeout: int = 15,
+                 self_times: list[float] | None = None) -> str:
     """返回合并后的文本，交给 analyzer 解析。"""
-    return collect_vm_evidence(host, port, username, password, timeout).to_text()
+    return collect_vm_evidence(host, port, username, password, timeout, self_times).to_text()

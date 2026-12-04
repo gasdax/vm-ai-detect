@@ -39,8 +39,9 @@
 
 {# AI 参与方式标签：AI 直接操作（红底白字，最醒目） / 疑似 / AI 给命令·学生执行 #}
 {% macro mode_tag(m) -%}
-{%- if m == 'AI 直接操作' -%}<span class="mode-tag mode-agent" title="AI 代理直接进入虚拟机执行命令，学生没有动手">AI 直接操作·学生没动手</span>
-{%- elif m == '疑似 AI 直接操作' -%}<span class="mode-tag mode-suspect" title="有 AI 直接操作的迹象，但证据不足">疑似 AI 直接操作</span>
+{%- if m == 'AI 直接操作' -%}<span class="mode-tag mode-agent" title="AI 代理直接进入虚拟机执行命令，学生基本没有动手">AI 直接操作·学生没动手</span>
+{%- elif m == '部分 AI 直接操作' -%}<span class="mode-tag mode-partial" title="学生自己做了一部分，另一部分由 AI 代理直接执行">部分 AI 直接操作</span>
+{%- elif m == '疑似 AI 直接操作' -%}<span class="mode-tag mode-suspect" title="有一段疑似由 AI 代理直接操作，证据不足以定性，建议人工查看">疑似 AI 直接操作</span>
 {%- elif m == 'AI 给命令·学生执行' -%}<span class="mode-tag mode-paste" title="学生把 AI 给的命令复制进终端执行">AI 给命令·学生执行</span>
 {%- endif -%}
 {%- endmacro %}

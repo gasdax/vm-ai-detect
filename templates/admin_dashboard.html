@@ -9,7 +9,7 @@
   <div>
     <div class="banner-kicker">老师您好 · 系统运维课程实验检测</div>
     <h1>共 {{ stats.total }} 份提交，{{ stats.ai }} 份判定为 AI 生成</h1>
-    {% if stats.ai %}<p style="margin-bottom:6px">其中 <b>{{ stats.agent }}</b> 份是 AI 直接操作虚拟机（学生没动手），<b>{{ stats.paste }}</b> 份是 AI 给命令、学生复制执行。</p>{% endif %}
+    {% if stats.ai %}<p style="margin-bottom:6px">其中 <b>{{ stats.agent }}</b> 份是 AI 全程直接操作虚拟机，<b>{{ stats.partial }}</b> 份部分/疑似由 AI 直接操作，<b>{{ stats.paste }}</b> 份是 AI 给命令、学生复制执行。</p>{% endif %}
     <p>每完成一份检测，结果会同步写入 <span class="mono">output/检测结果汇总.csv</span>。「无法判定」和有申诉的提交建议优先人工查看。</p>
     <div class="banner-actions">
       <a class="bbtn solid" href="{{ url_for('admin_export_zip') }}">{{ icon('download') }}导出全部学生报告（压缩包）</a>
@@ -22,11 +22,11 @@
   {{ ring(pct, pct, '%', '已完成检测') }}
 </section>
 
-{% if stats.agent %}
+{% if stats.agent or stats.partial %}
 <div class="notice notice-danger">
   <span class="notice-ico">{{ icon('alert') }}</span>
   <span class="notice-tag">重点关注</span>
-  <span class="notice-text">有 <b>{{ stats.agent }}</b> 名学生疑似<b>全程由 AI 直接操作虚拟机、自己没动手</b>，建议优先查看</span>
+  <span class="notice-text">{% if stats.agent %}有 <b>{{ stats.agent }}</b> 名学生<b>全程由 AI 直接操作虚拟机、自己没动手</b>{% endif %}{% if stats.agent and stats.partial %}；{% endif %}{% if stats.partial %}<b>{{ stats.partial }}</b> 名学生有部分或疑似由 AI 直接操作{% endif %}，建议优先查看</span>
   <a class="notice-link" href="#" id="showAgent">只看这些学生 ›</a>
 </div>
 {% endif %}
@@ -59,7 +59,7 @@
         <option>不是AI生成</option>
         <option>无法判定</option>
         <option>无法链接虚拟机</option>
-        <option value="__agent">AI 直接操作（学生没动手）</option>
+        <option value="__agent">AI 直接操作（含疑似）</option>
         <option value="__paste">AI 给命令·学生执行</option>
         <option value="__appeal">待复核申诉</option>
       </select>

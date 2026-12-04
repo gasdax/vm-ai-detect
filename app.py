@@ -203,6 +203,21 @@ def _set_stage(conn, submission_id: int, stage: str, since: float | None = None)
     return time.time()
 
 
+def _previous_check_times(conn, row) -> list[float]:
+    """本系统以前登录过这台虚拟机的时间（同 IP + 端口 + 账号），用来排除系统自己留下的 SSH 登录记录。"""
+    times = []
+    for r in conn.execute(
+        "SELECT started_at FROM submissions WHERE id != ? AND log_source='ssh' AND host_ip=? "
+        "AND ssh_port=? AND ssh_user=? AND started_at IS NOT NULL",
+        (row["id"], row["host_ip"], row["ssh_port"], row["ssh_user"]),
+    ):
+        try:
+            times.append(datetime.strptime(r["started_at"], "%Y-%m-%d %H:%M:%S").timestamp())
+        except (TypeError, ValueError):
+            pass
+    return times
+
+
 def run_analysis(submission_id: int) -> None:
     started = time.time()
     conn = db.connect()
@@ -231,7 +246,8 @@ def run_analysis(submission_id: int) -> None:
             else:
                 password = db.decrypt_text(row["ssh_password_enc"])
                 log_text = log_fetcher.fetch_vm_log(
-                    row["host_ip"], row["ssh_port"], row["ssh_user"], password
+                    row["host_ip"], row["ssh_port"], row["ssh_user"], password,
+                    self_times=_previous_check_times(conn, row),
                 )
                 vm_checked = True
         except log_fetcher.FetchError as exc:
@@ -276,7 +292,7 @@ def run_analysis(submission_id: int) -> None:
         reason = rule_result["reason"]
         evidence = list(rule_result["evidence"])
         ai_mode = rule_result["ai_mode"]
-        agent_hit = ai_mode == analyzer.MODE_AGENT
+        agent_hit = ai_mode in (analyzer.MODE_AGENT, analyzer.MODE_PARTIAL)
         insufficient = rule_result["metrics"]["command_count"] < analyzer.MIN_COMMANDS \
             and not rule_result["metrics"]["ai_strong"] and not agent_hit
         if llm_result:
@@ -551,7 +567,7 @@ def admin_dashboard():
                ORDER BY s.id DESC"""
         ).fetchall()
     stats = {"total": len(rows), "ai": 0, "human": 0, "unknown": 0, "noconn": 0, "appeals": 0,
-             "agent": 0, "paste": 0}
+             "agent": 0, "partial": 0, "paste": 0}
     key = {
         analyzer.VERDICT_AI: "ai", analyzer.VERDICT_HUMAN: "human",
         analyzer.VERDICT_UNKNOWN: "unknown", analyzer.VERDICT_NOCONN: "noconn",
@@ -559,8 +575,10 @@ def admin_dashboard():
     for r in rows:
         if r["status"] == "done" and r["ai_level"] in key:
             stats[key[r["ai_level"]]] += 1
-            if r["ai_mode"] in (analyzer.MODE_AGENT, analyzer.MODE_SUSPECT):
+            if r["ai_mode"] == analyzer.MODE_AGENT:
                 stats["agent"] += 1
+            elif r["ai_mode"] in (analyzer.MODE_PARTIAL, analyzer.MODE_SUSPECT):
+                stats["partial"] += 1
             elif r["ai_mode"] == analyzer.MODE_PASTE:
                 stats["paste"] += 1
         if r["appeal_status"] == "pending":
@@ -762,6 +780,10 @@ def build_summary_xlsx(rows) -> bytes:
             c = ws.cell(row=ws.max_row, column=5)
             c.fill = PatternFill("solid", fgColor="C00000")
             c.font = Font(bold=True, color="FFFFFF")
+        elif r["ai_mode"] in (analyzer.MODE_PARTIAL, analyzer.MODE_SUSPECT):
+            c = ws.cell(row=ws.max_row, column=5)
+            c.fill = PatternFill("solid", fgColor="F8CBAD")
+            c.font = Font(bold=True, color="C00000")
 
     widths = [14, 10, 20, 14, 18, 8, 40, 80, 24, 20, 12, 10, 12]
     for i, width in enumerate(widths):

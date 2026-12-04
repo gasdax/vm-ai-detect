@@ -594,6 +594,7 @@ details.more .more-body {
   padding: 1px 8px; border-radius: 6px; white-space: nowrap; vertical-align: middle; border: 1px solid transparent;
 }
 .mode-agent   { background: var(--ai); color: #fff; }
+.mode-partial { background: var(--ai-bg); color: var(--ai); border-color: var(--ai); }
 .mode-suspect { background: #fff; color: var(--ai); border-color: var(--ai-line); border-style: dashed; }
 .mode-paste   { background: var(--unknown-bg); color: var(--unknown); border-color: var(--unknown-line); }
 .mode-big { font-size: 15px; padding: 4px 12px; margin: 0 0 10px; }
