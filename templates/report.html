@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>检测报告 · {{ sub.student_no }} {{ sub.student_name }}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f0f4f8; color: #111827; font: 15px/1.7 "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; }
+  .paper { max-width: 860px; margin: 28px auto; background: #fff; border: 1px solid #e2e9f0; border-radius: 14px; overflow: hidden; }
+  .head { background: linear-gradient(120deg, #1d4766, #2a6489 55%, #3c7aa2); color: #fff; padding: 28px 34px; }
+  .head small { color: rgba(255,255,255,.75); font-size: 13px; }
+  .head h1 { margin: 6px 0 2px; font-size: 26px; }
+  .head p { margin: 0; color: rgba(255,255,255,.85); }
+  .body { padding: 26px 34px 32px; }
+  h2 { font-size: 17px; margin: 26px 0 12px; padding-left: 10px; border-left: 4px solid #245a7e; }
+  h2:first-child { margin-top: 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border: 1px solid #e2e9f0; padding: 9px 12px; text-align: left; vertical-align: top; }
+  th { background: #f6f9fb; color: #4b5563; font-weight: 600; white-space: nowrap; }
+  .kv th { width: 110px; }
+  .verdict { display: flex; align-items: center; gap: 22px; border-radius: 12px; padding: 18px 22px; border: 1px solid; }
+  .verdict .v { font-size: 26px; font-weight: 700; }
+  .verdict .c { margin-left: auto; text-align: center; }
+  .verdict .c b { display: block; font-size: 30px; line-height: 1; }
+  .verdict .c span { font-size: 12px; color: #6b7280; }
+  .v-ai { background: #fdf1f1; border-color: #f4c7c7; } .v-ai .v { color: #c62828; }
+  .v-human { background: #eefaf2; border-color: #bfe6cc; } .v-human .v { color: #15803d; }
+  .v-unknown { background: #fdf7ec; border-color: #f1d7a6; } .v-unknown .v { color: #b45309; }
+  .v-noconn { background: #f3f4f6; border-color: #d1d5db; } .v-noconn .v { color: #4b5563; }
+  .reason { margin: 6px 0 0; color: #374151; }
+  .tag { display: inline-block; padding: 1px 9px; border-radius: 5px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .hit { background: #fdf1f1; color: #c62828; } .clear { background: #eefaf2; color: #15803d; } .na { background: #f3f4f6; color: #4b5563; }
+  ol.ev { margin: 0; padding-left: 22px; } ol.ev li { margin-bottom: 8px; word-break: break-word; }
+  .note { font-size: 13px; color: #6b7280; border-top: 1px dashed #e2e9f0; margin-top: 28px; padding-top: 14px; }
+  .muted { color: #6b7280; }
+  .print { position: fixed; right: 20px; top: 20px; background: #245a7e; color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; font-size: 14px; cursor: pointer; }
+  @media print { body { background: #fff; } .paper { margin: 0; border: 0; border-radius: 0; } .print { display: none; } .head { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .verdict, .tag { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+</style>
+</head>
+<body>
+<button class="print" onclick="window.print()">打印 / 另存为 PDF</button>
+<div class="paper">
+  <div class="head">
+    <small>系统运维课程 · 实验 AI 代做检测报告</small>
+    <h1>{{ sub.student_name }}（{{ sub.student_no }}）</h1>
+    <p>报告生成时间：{{ generated_at }}</p>
+  </div>
+  <div class="body">
+    <h2>检测结论</h2>
+    {% if sub.status == 'done' %}
+    <div class="verdict {{ tone }}">
+      <div>
+        <div class="v">{{ sub.ai_level }}</div>
+        <p class="reason">{{ sub.verdict_reason or '—' }}</p>
+      </div>
+      <div class="c"><b>{{ (sub.ai_score ~ '%') if sub.ai_score is not none else '—' }}</b><span>置信度</span></div>
+    </div>
+    {% else %}
+    <p class="muted">该提交尚未完成检测（状态：{{ sub.status }}）。{{ sub.log_error or '' }}</p>
+    {% endif %}
+
+    <h2>基本信息</h2>
+    <table class="kv">
+      <tr><th>学号</th><td>{{ sub.student_no }}</td><th>姓名</th><td>{{ sub.student_name }}</td></tr>
+      <tr><th>虚拟机</th><td>{{ sub.host_ip }}:{{ sub.ssh_port }}</td><th>登录账号</th><td>{{ sub.ssh_user or '—' }}</td></tr>
+      <tr><th>检测方式</th><td>{{ {'ssh':'进入虚拟机检测','upload':'手动上传日志','demo':'演示日志'}.get(sub.log_source, sub.log_source) }}</td>
+          <th>分析方式</th><td>{{ '大模型 + 规则引擎' if sub.analysis_mode == 'llm' else '规则引擎' }}{% if sub.llm_model %}（{{ sub.llm_model }}）{% endif %}</td></tr>
+      <tr><th>提交时间</th><td>{{ sub.created_at }}</td><th>完成时间</th><td>{{ sub.finished_at or '—' }}（用时 {{ sub.duration_seconds or '—' }} 秒）</td></tr>
+      <tr><th>实验结果文件</th><td colspan="3">{{ sub.result_file_name or '—' }}{% if result_file_in_zip %}（已附在本文件夹）{% endif %}</td></tr>
+    </table>
+    {% if sub.llm_error %}<p class="muted" style="font-size:13px">注：大模型调用失败，本次使用规则引擎结果（{{ sub.llm_error }}）。</p>{% endif %}
+
+    {% if dimensions %}
+    <h2>4 条规则的检查结果</h2>
+    <table>
+      <tr><th style="width:60px">编号</th><th style="width:170px">规则</th><th style="width:90px">结果</th><th>具体情况</th></tr>
+      {% for d in dimensions %}
+      <tr>
+        <td>D{{ loop.index }}</td><td>{{ d.name }}</td>
+        <td>{% if d.hit %}<span class="tag hit">命中</span>{% elif d.available %}<span class="tag clear">未命中</span>{% else %}<span class="tag na">无法检验</span>{% endif %}</td>
+        <td>{{ d.detail }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+
+    {% if evidence %}
+    <h2>判定依据</h2>
+    <ol class="ev">{% for e in evidence %}<li>{{ e }}</li>{% endfor %}</ol>
+    {% endif %}
+
+    <h2>申诉与老师复核</h2>
+    {% if appeal %}
+    <table class="kv">
+      <tr><th>申诉内容</th><td style="white-space:pre-wrap">{{ appeal.content }}</td></tr>
+      <tr><th>申诉时间</th><td>{{ appeal.created_at }}</td></tr>
+      <tr><th>复核状态</th><td>{{ '已复核' if appeal.status == 'reviewed' else '待复核' }}</td></tr>
+      <tr><th>老师最终评分</th><td>{{ appeal.teacher_score if appeal.teacher_score is not none else '—' }}</td></tr>
+      <tr><th>复核意见</th><td>{{ appeal.teacher_comment or '—' }}</td></tr>
+    </table>
+    {% else %}
+    <p class="muted">该学生没有提交申诉。</p>
+    {% endif %}
+
+    <div class="note">
+      <b>判定规则说明：</b>D1 相邻命令间隔 ≤2 秒出现 ≥3 次；D2 有执行输出时 ≥6 条命令全程无报错；D3 含 ≥3 个动作的复合命令 ≥2 条或占比 ≥25%；
+      D4 调用过 AI 工具/大模型接口，或脚本有明显 AI 生成特征。D4 有直接证据或命中 ≥2 条判定为「是AI生成」；
+      命中 0 条且数据足够为「不是AI生成」；命令过少、只命中 1 条或证据不足为「无法判定」；SSH 连接失败为「无法链接虚拟机」。<br>
+      本报告由系统自动生成，结论仅供参考，最终评分以老师复核为准。从虚拟机采集到的原始记录见同文件夹下「虚拟机采集记录.txt」。
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}系统设置 · 实验 AI 代做检测系统{% endblock %}
+{% block crumb %}<span>老师</span><span class="sep">›</span><b>系统设置</b>{% endblock %}
+{% block content %}
+<section class="result-top">
+  <div>
+    <span class="eyebrow">系统设置</span>
+    <h1>大模型与账号设置</h1>
+    <p class="muted">DeepSeek 云端和本地部署共用同一套判定规则和提示词，切换模型不影响检测逻辑。</p>
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('admin_dashboard') }}">← 返回后台</a>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>模型来源与连接</h2></div>
+    <form method="post" class="form" id="settingsForm">
+      <label>大模型来源
+        <select name="provider" id="provider">
+          <option value="deepseek" {{ 'selected' if settings.provider == 'deepseek' }}>DeepSeek 云端 API</option>
+          <option value="local" {{ 'selected' if settings.provider == 'local' }}>本地部署大模型（OpenAI 兼容接口）</option>
+        </select>
+      </label>
+      <label>接口地址
+        <input type="text" name="base_url" id="baseUrl" value="{{ settings.base_url }}" required
+               placeholder="https://api.deepseek.com/v1">
+      </label>
+      <label>模型名称
+        <input type="text" name="model" id="model" value="{{ settings.model }}" required
+               placeholder="deepseek-chat">
+      </label>
+      <label>API Key
+        <input type="password" name="api_key" id="apiKey"
+               placeholder="{{ '已配置密钥，留空保持不变' if has_key else '填入 DeepSeek 或本地服务密钥（本地无鉴权可留空）' }}">
+      </label>
+      <label class="check-line">
+        <input type="checkbox" name="enabled" value="1" {{ 'checked' if settings.enabled }}>
+        <span>启用大模型分析（关闭后只使用规则引擎，结果仍可正常输出）</span>
+      </label>
+      <div class="toolbar">
+        <button class="btn btn-primary" type="submit">保存配置</button>
+        <button class="btn btn-ghost" type="button" id="testBtn">测试连接</button>
+      </div>
+      <div id="testResult" class="test-result" hidden></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>修改管理员密码</h2></div>
+    <form method="post" action="{{ url_for('admin_password') }}" class="form">
+      <label>当前密码<input type="password" name="current_password" required></label>
+      <label>新密码（至少 6 位）<input type="password" name="new_password" minlength="6" required></label>
+      <label>确认新密码<input type="password" name="confirm_password" minlength="6" required></label>
+      <div><button class="btn btn-primary" type="submit">修改密码</button></div>
+    </form>
+    <p class="muted small" style="margin:14px 0 0">默认密码是 admin123，第一次使用请务必修改。</p>
+  </section>
+</div>
+
+<section class="card">
+  <details>
+    <summary><b>查看固定判定提示词</b>（切换任何模型都使用这一套约束）</summary>
+    <pre class="log-view prompt-view">{{ prompt }}</pre>
+  </details>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  const provider = document.getElementById('provider');
+  const baseUrl = document.getElementById('baseUrl');
+  const model = document.getElementById('model');
+  const defaults = {
+    deepseek: {url: 'https://api.deepseek.com/v1', model: 'deepseek-chat'},
+    local: {url: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b'}
+  };
+  provider.addEventListener('change', () => {
+    const d = defaults[provider.value];
+    const known = Object.values(defaults).map(x => x.url);
+    if (!baseUrl.value || known.includes(baseUrl.value)) baseUrl.value = d.url;
+    const knownModels = Object.values(defaults).map(x => x.model);
+    if (!model.value || knownModels.includes(model.value)) model.value = d.model;
+  });
+
+  document.getElementById('testBtn').addEventListener('click', async () => {
+    const box = document.getElementById('testResult');
+    box.hidden = false;
+    box.className = 'test-result';
+    box.textContent = '正在测试连接……';
+    try {
+      const resp = await fetch('{{ url_for("admin_settings_test") }}', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          provider: provider.value,
+          base_url: baseUrl.value,
+          model: model.value,
+          api_key: document.getElementById('apiKey').value
+        })
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        box.classList.add('test-ok');
+        box.textContent = '连接成功，耗时 ' + data.latency_ms + ' ms，模型回复：' + (data.reply || '（空）');
+      } else {
+        box.classList.add('test-error');
+        box.textContent = '连接失败：' + data.error;
+      }
+    } catch (e) {
+      box.classList.add('test-error');
+      box.textContent = '测试请求失败：' + e;
+    }
+  });
+</script>
+{% endblock %}

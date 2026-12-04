@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, ring, verdict_icon %}
+{% block title %}检测结果 · {{ sub.student_name }}{% endblock %}
+{% block crumb %}<span>学生</span><span class="sep">›</span><a href="{{ url_for('index') }}">提交实验</a><span class="sep">›</span><b>检测结果</b>{% endblock %}
+{% block content %}
+<div id="statusBox"
+     data-status="{{ sub.status }}"
+     data-token="{{ sub.token }}"
+     data-remaining="{{ data.remaining }}"
+     data-limit="{{ limit }}">
+
+  {% if sub.status in ('queued', 'running') %}
+  <section class="banner waiting">
+    <div>
+      <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 已收到你的提交</div>
+      <h1>AI 正在检查你的虚拟机<span class="dots"><i>.</i><i>.</i><i>.</i></span></h1>
+      <p>系统正在登录 <span class="mono">{{ sub.host_ip }}:{{ sub.ssh_port }}</span> 采集操作记录并判定。检查完会自动显示结果，不需要刷新页面。</p>
+      <div class="banner-meta">
+        <span>已用时 <b id="elapsedText">{{ data.elapsed | int }}</b> 秒</span>
+        <span>通常 1 分钟内完成，最长 3 分钟</span>
+      </div>
+    </div>
+    <div class="radar" aria-hidden="true">
+      <span class="radar-ring r1"></span><span class="radar-ring r2"></span><span class="radar-ring r3"></span>
+      <span class="radar-sweep"></span>
+      <span class="radar-core">{{ icon('server') }}</span>
+    </div>
+  </section>
+
+  <div class="warn-strip">
+    <span class="warn-ico">{{ icon('alert') }}</span>
+    <div>
+      <b>检查过程中，请不要关闭电脑，也不要关闭或重启虚拟机！</b>
+      <span>系统正在通过网络连接你的虚拟机读取记录，关机、断网、关闭虚拟机都会导致检测失败。也请不要关闭本页面。</span>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div><h2>检测进度</h2><p>每一步完成后会自动打勾</p></div>
+      <span class="panel-ico">{{ icon('target') }}</span>
+    </div>
+    <ol class="live-steps" id="liveSteps" data-stage="{{ data.stage }}">
+      <li data-key="connect"><span class="ls-dot"></span><div><b>连接你的虚拟机</b><small>通过 SSH 登录 {{ sub.host_ip }}:{{ sub.ssh_port }}</small></div><em class="ls-state"></em></li>
+      <li data-key="collect"><span class="ls-dot"></span><div><b>采集操作记录</b><small>读取命令历史、sudo 日志、AI 工具痕迹和脚本</small></div><em class="ls-state"></em></li>
+      <li data-key="rules"><span class="ls-dot"></span><div><b>按 4 条规则判定</b><small>命令间隔、报错情况、复合命令、AI 工具痕迹</small></div><em class="ls-state"></em></li>
+      <li data-key="llm"><span class="ls-dot"></span><div><b>AI 大模型复核</b><small>大模型再看一遍证据，给出最终结论</small></div><em class="ls-state"></em></li>
+    </ol>
+  </section>
+
+  {% elif sub.status == 'failed' %}
+  <section class="banner v-noconn">
+    <div>
+      <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }}</div>
+      <h1>检测出错了</h1>
+      <p>{{ data.error }}</p>
+      <p style="margin-top:8px">这是系统内部问题，不是你的错，请联系老师。</p>
+    </div>
+  </section>
+
+  {% else %}
+  <section class="banner {{ verdict_tone(data.verdict) }}">
+    <div>
+      <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 检测结论</div>
+      <h1>{{ data.verdict }}</h1>
+      <p>{{ data.reason or '—' }}</p>
+      <div class="banner-meta">
+        <span>实验结果 <b>{{ sub.result_file_name or '—' }}</b></span>
+        <span>虚拟机 <b class="mono">{{ sub.host_ip }}:{{ sub.ssh_port }}</b></span>
+        <span>用时 <b>{{ data.duration }} 秒</b></span>
+        <span>完成于 <b>{{ sub.finished_at }}</b></span>
+      </div>
+      {% if data.verdict == '无法链接虚拟机' %}
+      <div class="banner-actions"><a class="bbtn solid" href="{{ url_for('index') }}#form">{{ icon('play') }}检查后重新提交</a></div>
+      {% elif not appeal %}
+      <div class="banner-actions"><a class="bbtn" href="#appeal">对结果有异议？写给老师</a></div>
+      {% endif %}
+    </div>
+    {% if data.confidence is not none %}
+      {{ ring(data.confidence, data.confidence, '%', '置信度') }}
+    {% else %}
+      {{ ring(0, '—', '', '置信度') }}
+    {% endif %}
+  </section>
+
+  <div class="notice">
+    <span class="notice-ico">{{ verdict_icon(data.verdict) }}</span>
+    <span class="notice-tag">接下来</span>
+    <span class="notice-text">
+      {% if data.verdict == '无法链接虚拟机' %}这次不算提交。请检查：虚拟机已开机、IP 正确（<code>ip a</code> 查看）、已开启 SSH、账号密码正确，然后重新提交。
+      {% elif data.verdict == '不是AI生成' %}你的实验已顺利提交，没有发现 AI 代做痕迹，不需要再做什么，可以截图保存本页。
+      {% elif data.verdict == '无法判定' %}证据不够，老师会人工查看你的实验。你不需要做什么，想补充说明可以在下面写给老师。
+      {% else %}系统发现了 AI 代做的迹象，老师会结合实验结果复核。如果确实是你自己完成的，请在下面提交申诉。{% endif %}
+    </span>
+  </div>
+
+  {% if data.dimensions %}
+  <section class="panel">
+    <div class="panel-head">
+      <div><h2>4 条规则的检查结果</h2><p>红色为命中，绿色为未命中，灰色为数据不足无法检验</p></div>
+      <span class="panel-ico">{{ icon('target') }}</span>
+    </div>
+    <div class="grid-3" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin:0">
+      {% for d in data.dimensions %}
+      <section class="card dim-card {% if d.hit %}dim-hit{% elif d.available %}dim-clear{% else %}dim-unknown{% endif %}" style="margin:0">
+        <div class="dim-card-head">
+          <span class="dim-index">D{{ loop.index }}</span>
+          <span class="dim-state">{% if d.hit %}命中{% elif d.available %}未命中{% else %}无法检验{% endif %}</span>
+        </div>
+        <h3>{{ d.name }}</h3>
+        <p>{{ d.detail }}</p>
+      </section>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <details class="more" style="margin:0 0 18px">
+    <summary>查看完整判定依据（{{ data.evidence|length }} 条）</summary>
+    <div class="more-body">
+      <ul class="evidence">
+        {% for item in data.evidence %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+    </div>
+  </details>
+
+  {% if data.verdict != '无法链接虚拟机' %}
+  <section class="panel appeal-card" id="appeal">
+    {% if appeal %}
+    <div class="panel-head">
+      <div><h2>你的申诉</h2><p>提交于 {{ appeal.created_at }}</p></div>
+      <span class="badge {{ 'badge-light' if appeal.status == 'pending' else 'badge-human' }}">
+        {{ '等待老师复核' if appeal.status == 'pending' else '老师已复核' }}
+      </span>
+    </div>
+    <p class="appeal-content">{{ appeal.content }}</p>
+    {% if appeal.status == 'reviewed' %}
+    <div class="review-box">
+      <p><b>老师最终评分：</b>{{ appeal.teacher_score if appeal.teacher_score is not none else '未填写' }}</p>
+      {% if appeal.teacher_comment %}<p><b>老师的意见：</b>{{ appeal.teacher_comment }}</p>{% endif %}
+      <p class="muted small">复核时间：{{ appeal.reviewed_at }}</p>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="panel-head">
+      <div><h2>对结果有异议？写给老师</h2><p>只能提交一次，请一次写清楚</p></div>
+      <span class="panel-ico">{{ icon('chat') }}</span>
+    </div>
+    <form method="post" action="{{ url_for('submit_appeal', token=sub.token) }}">
+      <textarea name="content" rows="4" maxlength="2000" required
+                placeholder="例如：这些命令是我自己照着课件一步步敲的，复合命令是课上学过的写法，请老师复核。"></textarea>
+      <button class="btn btn-primary" type="submit">提交申诉</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const box = document.getElementById('statusBox');
+  const status = box.dataset.status;
+  if (status === 'queued' || status === 'running') {
+    const order = ['connect', 'collect', 'rules', 'llm'];
+    const steps = document.querySelectorAll('#liveSteps li');
+    function renderStage(stage, finished) {
+      const idx = finished ? order.length : Math.max(0, order.indexOf(stage));
+      steps.forEach((li, i) => {
+        li.className = i < idx ? 'done' : (i === idx ? 'active' : '');
+        li.querySelector('.ls-state').textContent = i < idx ? '已完成' : (i === idx ? '进行中' : '等待中');
+      });
+    }
+    renderStage(document.getElementById('liveSteps').dataset.stage, false);
+
+    let elapsed = parseInt(document.getElementById('elapsedText').textContent || '0', 10);
+    setInterval(() => { document.getElementById('elapsedText').textContent = ++elapsed; }, 1000);
+
+    // 检查进行中关闭/刷新页面时提醒
+    let leaving = true;
+    window.addEventListener('beforeunload', e => { if (leaving) { e.preventDefault(); e.returnValue = ''; } });
+
+    const poll = setInterval(async () => {
+      try {
+        const resp = await fetch('/api/result/' + box.dataset.token, {cache: 'no-store'});
+        const data = await resp.json();
+        if (data.status === 'done' || data.status === 'failed') {
+          clearInterval(poll);
+          renderStage('', true);
+          leaving = false;
+          setTimeout(() => location.reload(), 900);
+        } else {
+          renderStage(data.stage, false);
+        }
+      } catch (e) { /* 网络抖动时继续轮询 */ }
+    }, 1200);
+  }
+</script>
+{% endblock %}

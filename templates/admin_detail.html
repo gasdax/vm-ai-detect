@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, ring, verdict_icon %}
+{% block title %}提交详情 · {{ sub.student_name }}{% endblock %}
+{% block crumb %}<span>老师</span><span class="sep">›</span><a href="{{ url_for('admin_dashboard') }}">检测总览</a><span class="sep">›</span><b>{{ sub.student_name }}</b>{% endblock %}
+{% block content %}
+{% if sub.status == 'done' %}
+<section class="banner {{ verdict_tone(sub.ai_level) }}">
+  <div>
+    <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 提交 #{{ sub.id }}</div>
+    <h1>{{ sub.ai_level }}</h1>
+    <p>{{ sub.verdict_reason or '—' }}</p>
+    <div class="banner-meta">
+      <span>分析方式 <b>{{ '大模型 + 规则引擎' if sub.analysis_mode == 'llm' else '规则引擎' }}{% if sub.llm_model %}（{{ sub.llm_model }}）{% endif %}</b></span>
+      <span>用时 <b>{{ sub.duration_seconds or '—' }} 秒</b></span>
+      <span>完成于 <b>{{ sub.finished_at or '—' }}</b></span>
+    </div>
+    <div class="banner-actions">
+      <a class="bbtn solid" href="{{ url_for('admin_export_zip', ids=sub.id) }}">{{ icon('download') }}导出该生结果与报告</a>
+      <a class="bbtn" href="{{ url_for('admin_report', sid=sub.id) }}" target="_blank">查看检测报告</a>
+      {% if sub.result_file_path %}<a class="bbtn" href="{{ url_for('admin_result_file', sid=sub.id) }}">下载实验结果</a>{% endif %}
+    </div>
+  </div>
+  {% if sub.ai_score is not none %}{{ ring(sub.ai_score, sub.ai_score, '%', '置信度') }}{% else %}{{ ring(0, '—', '', '置信度') }}{% endif %}
+</section>
+{% if sub.llm_error %}
+<div class="notice">
+  <span class="notice-ico">{{ icon('bell') }}</span>
+  <span class="notice-tag">提示</span>
+  <span class="notice-text">大模型调用失败，已自动使用规则引擎结果：{{ sub.llm_error }}</span>
+  <a class="notice-link" href="{{ url_for('admin_settings') }}">去配置 ›</a>
+</div>
+{% endif %}
+{% elif sub.status == 'failed' %}
+<section class="banner v-noconn"><div><div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }}</div><h1>系统异常</h1><p>{{ sub.log_error }}</p></div></section>
+{% else %}
+<section class="banner"><div><div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }}</div><h1>检测仍在进行中</h1><p>请稍后刷新。</p></div></section>
+{% endif %}
+
+<div class="grid-2">
+  <div>
+    {% if dimensions %}
+    <section class="panel">
+      <div class="panel-head"><div><h2>4 条规则的检查结果</h2></div><span class="panel-ico">{{ icon('target') }}</span></div>
+      <div class="grid-3" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin:0">
+        {% for d in dimensions %}
+        <div class="card dim-card {% if d.hit %}dim-hit{% elif d.available %}dim-clear{% else %}dim-unknown{% endif %}" style="margin:0">
+          <div class="dim-card-head">
+            <span class="dim-index">D{{ loop.index }}</span>
+            <span class="dim-state">{% if d.hit %}命中{% elif d.available %}未命中{% else %}无法检验{% endif %}</span>
+          </div>
+          <h3>{{ d.name }}</h3>
+          <p>{{ d.detail }}</p>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if evidence %}
+    <section class="panel">
+      <div class="panel-head"><div><h2>判定依据</h2><p>具体到命令、时间和文件</p></div></div>
+      <ul class="evidence">
+        {% for item in evidence %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
+    <section class="panel">
+      <div class="panel-head">
+        <div><h2>申诉复核</h2>{% if appeal %}<p>学生提交于 {{ appeal.created_at }}</p>{% endif %}</div>
+        {% if appeal %}
+          <span class="badge {{ 'badge-light' if appeal.status == 'pending' else 'badge-human' }}">{{ '待复核' if appeal.status == 'pending' else '已复核' }}</span>
+        {% endif %}
+      </div>
+      {% if appeal %}
+        <p class="appeal-content">{{ appeal.content }}</p>
+        <form method="post" action="{{ url_for('admin_review', sid=sub.id) }}" class="form review-form">
+          <div class="form-row">
+            <label>老师最终评分（0-100，可留空）
+              <input type="number" name="teacher_score" min="0" max="100"
+                     value="{{ appeal.teacher_score if appeal.teacher_score is not none else '' }}">
+            </label>
+            <label>复核意见
+              <input type="text" name="teacher_comment" maxlength="500"
+                     value="{{ appeal.teacher_comment or '' }}" placeholder="例如：经核对日志，维持原判定">
+            </label>
+          </div>
+          <div><button class="btn btn-primary" type="submit">保存复核结果</button></div>
+        </form>
+        {% if appeal.reviewed_at %}<p class="muted small">上次复核：{{ appeal.reviewed_at }}</p>{% endif %}
+      {% else %}
+        <p class="muted" style="margin:0">该学生没有提交申诉。</p>
+      {% endif %}
+    </section>
+
+    {% if sub.log_text %}
+    <details class="more" style="margin:0 0 18px">
+      <summary>查看从虚拟机采集到的原始内容（{{ sub.log_text|length }} 字符）</summary>
+      <div class="more-body" style="padding-top:16px"><pre class="log-view">{{ sub.log_text }}</pre></div>
+    </details>
+    {% endif %}
+  </div>
+
+  <aside class="side">
+    <section class="panel">
+      <div class="panel-head"><div><h2>学生与虚拟机</h2></div><span class="panel-ico">{{ icon('server') }}</span></div>
+      <dl class="info-grid" style="grid-template-columns:1fr">
+        <div><dt>学号</dt><dd class="mono">{{ sub.student_no }}</dd></div>
+        <div><dt>姓名</dt><dd>{{ sub.student_name }}</dd></div>
+        <div><dt>虚拟机</dt><dd class="mono">{{ sub.host_ip }}:{{ sub.ssh_port }}</dd></div>
+        <div><dt>登录账号</dt><dd class="mono">{{ sub.ssh_user or '—' }}</dd></div>
+        <div><dt>登录密码</dt><dd class="muted">已加密保存</dd></div>
+        <div><dt>检测方式</dt><dd>{{ {'ssh':'进入虚拟机检测','upload':'手动上传日志','demo':'演示日志'}.get(sub.log_source, sub.log_source) }}{% if sub.demo_log %}（{{ sub.demo_log }}）{% endif %}</dd></div>
+        <div><dt>实验结果</dt><dd>{% if sub.result_file_path %}<a class="link" href="{{ url_for('admin_result_file', sid=sub.id) }}">{{ sub.result_file_name }}</a>{% else %}{{ sub.result_file_name or '—' }}{% endif %}</dd></div>
+        <div><dt>提交时间</dt><dd>{{ sub.created_at }}</dd></div>
+      </dl>
+    </section>
+  </aside>
+</div>
+{% endblock %}

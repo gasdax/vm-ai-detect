@@ -1,0 +1,20 @@
+# 示例：人工操作（间隔正常、出现多次报错和重试、基本是单动作命令）
+[2026-11-24 22:00:05] $ sudo apt update
+Reading package lists... Done
+[2026-11-24 22:00:48] $ sudo apt install -y nginx
+Building dependency tree... Done
+[2026-11-24 22:01:50] $ sudo systemctl start nginx
+[2026-11-24 22:02:35] $ curl -I http://localhost
+curl: (7) Failed to connect to localhost port 80: Connection refused
+[2026-11-24 22:03:20] $ sudo systemctl status nginx
+● nginx.service - A high performance web server
+   Active: active (running)
+[2026-11-24 22:04:10] $ sudo nano /etc/nginx/sites-available/default
+[2026-11-24 22:05:40] $ sudo nginx -t
+nginx: [emerg] unknown directive "server_nam" in /etc/nginx/sites-enabled/default:2
+[2026-11-24 22:06:30] $ sudo nano /etc/nginx/sites-available/default
+[2026-11-24 22:07:55] $ sudo nginx -t
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+[2026-11-24 22:08:40] $ sudo systemctl reload nginx
+[2026-11-24 22:09:15] $ curl -I http://localhost
+HTTP/1.1 200 OK

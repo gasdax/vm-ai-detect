@@ -1,0 +1,19 @@
+# Python 虚拟环境与缓存
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# 运行时数据：加密密钥、数据库（含学生加密后的虚拟机密码）、学生上传的实验结果
+data/
+
+# 检测结果输出（含学生信息）
+output/
+
+# 本机编辑器 / Claude 配置
+.claude/
+.vscode/
+.idea/
+*.log.tmp
+Thumbs.db
+.DS_Store

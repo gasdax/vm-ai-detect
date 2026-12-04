@@ -1,0 +1,69 @@
+{% from "_ui.html" import icon %}<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}实验 AI 代做检测系统{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  {% set ep = request.endpoint or '' %}
+  {% set is_admin = session.get('admin') %}
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="sb-brand" href="{{ url_for('index') }}">
+        <span class="sb-logo">{{ icon('book') }}</span>
+        <span><strong>AI 代做检测</strong><small>系统运维课程实验平台</small></span>
+      </a>
+
+      <div class="sb-user">
+        <span class="sb-avatar">{{ '师' if is_admin else '学' }}</span>
+        <span><b>{{ '任课老师' if is_admin else '同学' }}</b><small>{{ '已登录老师后台' if is_admin else '欢迎提交实验' }}</small></span>
+      </div>
+
+      {% if is_admin %}
+      <a class="sb-cta" href="{{ url_for('admin_dashboard') }}">
+        <small>▷ 继续处理</small><b>查看检测结果与申诉</b>
+      </a>
+      {% else %}
+      <a class="sb-cta" href="{{ url_for('index') }}#form">
+        <small>▷ 现在要做</small><b>提交实验，检测是否 AI 代做</b>
+      </a>
+      {% endif %}
+
+      <div class="sb-label">工作区</div>
+      <nav class="sb-nav">
+        <a href="{{ url_for('index') }}" class="{{ 'active' if ep in ('index', 'result') }}">{{ icon('upload') }}学生提交</a>
+        {% if is_admin %}
+          <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if ep in ('admin_dashboard', 'admin_submission') }}">{{ icon('grid') }}检测总览</a>
+          <a href="{{ url_for('admin_settings') }}" class="{{ 'active' if ep == 'admin_settings' }}">{{ icon('settings') }}系统设置</a>
+          <a href="{{ url_for('admin_logout') }}">{{ icon('logout') }}退出登录</a>
+        {% else %}
+          <a href="{{ url_for('admin_login') }}" class="{{ 'active' if ep == 'admin_login' }}">{{ icon('login') }}老师登录</a>
+        {% endif %}
+      </nav>
+
+      <div class="sb-foot">检测结论仅供参考，不产生最终成绩；最终评分与申诉复核由老师完成。</div>
+    </aside>
+
+    <div class="main">
+      <div class="crumb">
+        {% block crumb %}<span>学生</span><span class="sep">›</span><b>提交实验</b>{% endblock %}
+      </div>
+      <main class="page">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="flash-wrap">
+              {% for category, message in messages %}
+                <div class="flash {{ 'flash-error' if category == 'error' else 'flash-ok' }}">{{ message }}</div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

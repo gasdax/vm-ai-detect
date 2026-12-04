@@ -1,0 +1,6 @@
+Flask>=3.0,<3.1
+Werkzeug>=3.0,<3.1
+requests>=2.31,<3
+paramiko>=3.4,<4
+openpyxl>=3.1,<4
+cryptography>=42

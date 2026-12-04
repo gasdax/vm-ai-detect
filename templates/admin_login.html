@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}老师登录{% endblock %}
+{% block crumb %}<span>老师</span><span class="sep">›</span><b>登录</b>{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <section class="card login-card">
+    <span class="brand-mark">AI</span>
+    <h1>老师登录</h1>
+    <p class="muted" style="margin:0 0 20px">查看学生检测结果、处理申诉、导出汇总表。</p>
+    <form method="post" class="form">
+      <label>管理员密码
+        <input type="password" name="password" required autofocus placeholder="请输入管理员密码">
+      </label>
+      <button class="btn btn-primary btn-wide" type="submit">登录</button>
+    </form>
+    <p class="muted small" style="margin:16px 0 0">初始密码见《使用说明》，登录后请在「系统设置」中修改。</p>
+  </section>
+</div>
+{% endblock %}

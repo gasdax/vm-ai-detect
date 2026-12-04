@@ -1,0 +1,179 @@
+"""数据库、配置和加密工具。"""
+from __future__ import annotations
+
+import os
+import secrets
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from cryptography.fernet import Fernet
+from werkzeug.security import generate_password_hash
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(exist_ok=True)
+DB_PATH = DATA_DIR / "app.db"
+FERNET_KEY_PATH = DATA_DIR / "fernet.key"
+FLASK_SECRET_PATH = DATA_DIR / "flask_secret.key"
+
+
+def _load_or_create(path: Path, factory) -> bytes:
+    if not path.exists():
+        path.write_bytes(factory())
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    return path.read_bytes()
+
+
+FERNET = Fernet(_load_or_create(FERNET_KEY_PATH, Fernet.generate_key))
+FLASK_SECRET = _load_or_create(FLASK_SECRET_PATH, lambda: secrets.token_bytes(32))
+
+
+def encrypt_text(text: str) -> str:
+    if not text:
+        return ""
+    return FERNET.encrypt(text.encode("utf-8")).decode("ascii")
+
+
+def decrypt_text(token: str) -> str:
+    if not token:
+        return ""
+    try:
+        return FERNET.decrypt(token.encode("ascii")).decode("utf-8")
+    except Exception:
+        return ""
+
+
+def connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS submissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT UNIQUE NOT NULL,
+    student_no TEXT NOT NULL,
+    student_name TEXT NOT NULL,
+    host_ip TEXT NOT NULL,
+    ssh_port INTEGER NOT NULL,
+    ssh_user TEXT NOT NULL,
+    ssh_password_enc TEXT NOT NULL DEFAULT '',
+    log_source TEXT NOT NULL DEFAULT 'ssh',
+    demo_log TEXT NOT NULL DEFAULT '',
+    uploaded_log TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    duration_seconds REAL,
+    log_text TEXT,
+    log_error TEXT,
+    ai_level TEXT,
+    ai_score INTEGER,
+    is_ai INTEGER,
+    evidence TEXT,
+    dimensions TEXT,
+    metrics TEXT,
+    analysis_mode TEXT,
+    llm_model TEXT,
+    llm_error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS appeals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    submission_id INTEGER NOT NULL UNIQUE,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    teacher_score INTEGER,
+    teacher_comment TEXT,
+    reviewed_at TEXT,
+    FOREIGN KEY (submission_id) REFERENCES submissions(id)
+);
+"""
+
+DEFAULT_SETTINGS = {
+    "llm_enabled": "1",
+    "llm_provider": "deepseek",
+    "llm_base_url": "https://api.deepseek.com/v1",
+    "llm_model": "deepseek-chat",
+    "llm_api_key": "",
+    "admin_password_hash": generate_password_hash("admin123", method="pbkdf2:sha256"),
+}
+
+
+MIGRATIONS = {
+    "result_file_name": "TEXT NOT NULL DEFAULT ''",   # 学生上传的实验结果原始文件名
+    "result_file_path": "TEXT NOT NULL DEFAULT ''",   # 保存到 data/uploads 下的相对路径
+    "verdict_reason": "TEXT",
+    "stage": "TEXT NOT NULL DEFAULT ''",   # 检测进度：connect / collect / rules / llm / done
+}
+
+
+def init_db() -> None:
+    with closing(connect()) as conn:
+        conn.executescript(SCHEMA)
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(submissions)")}
+        for col, ddl in MIGRATIONS.items():
+            if col not in cols:
+                conn.execute("ALTER TABLE submissions ADD COLUMN %s %s" % (col, ddl))
+        for key, value in DEFAULT_SETTINGS.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)",
+                (key, value),
+            )
+        conn.commit()
+
+
+def get_settings() -> dict:
+    with closing(connect()) as conn:
+        rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    return {row["key"]: row["value"] for row in rows}
+
+
+def set_settings(items: dict) -> None:
+    with closing(connect()) as conn:
+        for key, value in items.items():
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, str(value)),
+            )
+        conn.commit()
+
+
+def get_llm_settings() -> dict:
+    s = get_settings()
+    return {
+        "enabled": s.get("llm_enabled", "1") == "1",
+        "provider": s.get("llm_provider", "deepseek"),
+        "base_url": s.get("llm_base_url", ""),
+        "model": s.get("llm_model", ""),
+        "api_key": decrypt_text(s.get("llm_api_key", "")),
+    }
+
+
+def save_llm_settings(provider: str, base_url: str, model: str, api_key: str | None,
+                      enabled: bool) -> None:
+    items = {
+        "llm_provider": provider,
+        "llm_base_url": base_url.strip(),
+        "llm_model": model.strip(),
+        "llm_enabled": "1" if enabled else "0",
+    }
+    if api_key is not None and api_key != "":
+        items["llm_api_key"] = encrypt_text(api_key.strip())
+    set_settings(items)

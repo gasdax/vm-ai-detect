@@ -1,0 +1,35 @@
+# 示例：AI 代做痕迹很重（命令约 1 秒一条、全程零报错、大量复合命令）
+[2026-11-24 20:15:01] $ sudo apt update && sudo apt upgrade -y && sudo apt install -y nginx mysql-server python3-pip
+Reading package lists... Done
+Building dependency tree... Done
+[2026-11-24 20:15:02] $ sudo systemctl start nginx && sudo systemctl enable nginx && sudo systemctl status nginx
+● nginx.service - A high performance web server
+   Active: active (running) since Mon 2026-11-24 20:15:02 CST
+[2026-11-24 20:15:03] $ pip3 install flask pymysql gunicorn && mkdir -p /var/www/app && cd /var/www/app
+Successfully installed flask-3.0.0 pymysql-1.1.0 gunicorn-21.2.0
+[2026-11-24 20:15:04] $ sudo mysql -e "CREATE DATABASE appdb; CREATE USER 'app'@'localhost' IDENTIFIED BY '123456'; GRANT ALL ON appdb.* TO 'app'@'localhost'; FLUSH PRIVILEGES;"
+[2026-11-24 20:15:05] $ cat > app.py <<'EOF'
+from flask import Flask
+app = Flask(__name__)
+
+@app.route("/")
+def index():
+    return "hello"
+EOF
+[2026-11-24 20:15:06] $ sudo tee /etc/nginx/sites-available/app > /dev/null <<'EOF'
+server {
+    listen 80;
+    server_name _;
+    location / { proxy_pass http://127.0.0.1:8000; }
+}
+EOF
+[2026-11-24 20:15:07] $ sudo ln -s /etc/nginx/sites-available/app /etc/nginx/sites-enabled/app && sudo nginx -t && sudo systemctl reload nginx
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+[2026-11-24 20:15:08] $ gunicorn -w 3 -b 127.0.0.1:8000 app:app --daemon && sleep 2 && curl -I http://127.0.0.1:8000
+HTTP/1.1 200 OK
+[2026-11-24 20:15:09] $ curl -s http://127.0.0.1:8000/api/health && systemctl is-active nginx && systemctl is-active mysql
+{"status": "ok"}
+active
+active
+[2026-11-24 20:15:10] $ sudo ufw allow 80/tcp && sudo ufw allow 8000/tcp && sudo ufw --force enable
+Firewall is active and enabled on system startup

@@ -1,0 +1,17 @@
+# 示例：AI 痕迹较轻（有 3 条快速连发和 2 条复合命令，但中间出现报错并调试）
+[2026-11-24 21:00:01] $ sudo apt update
+Reading package lists... Done
+[2026-11-24 21:00:02] $ sudo apt install -y nginx
+Building dependency tree... Done
+[2026-11-24 21:00:03] $ sudo systemctl start nginx && sudo systemctl enable nginx && systemctl status nginx
+● nginx.service - A high performance web server
+   Active: active (running)
+[2026-11-24 21:00:04] $ sudo nano /etc/nginx/sites-available/default
+[2026-11-24 21:01:15] $ sudo nginx -t
+nginx: [emerg] unknown directive "server_nam" in /etc/nginx/sites-enabled/default:2
+[2026-11-24 21:02:05] $ sudo sed -i 's/server_nam/server_name/' /etc/nginx/sites-enabled/default && sudo nginx -t && sudo systemctl reload nginx
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+[2026-11-24 21:02:30] $ curl -I http://localhost
+HTTP/1.1 200 OK
+[2026-11-24 21:03:10] $ curl -s http://localhost/api/health
+{"status":"ok"}
