@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, ring, verdict_icon %}
+{% from "_ui.html" import icon, ring, verdict_icon, mode_tag %}
 {% block title %}提交详情 · {{ sub.student_name }}{% endblock %}
 {% block crumb %}<span>老师</span><span class="sep">›</span><a href="{{ url_for('admin_dashboard') }}">检测总览</a><span class="sep">›</span><b>{{ sub.student_name }}</b>{% endblock %}
 {% block content %}
@@ -8,6 +8,7 @@
   <div>
     <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 提交 #{{ sub.id }}</div>
     <h1>{{ sub.ai_level }}</h1>
+    {% if sub.ai_mode and sub.ai_mode != '未发现' %}<div>{{ mode_tag(sub.ai_mode) | replace('mode-tag', 'mode-tag mode-big') }}</div>{% endif %}
     <p>{{ sub.verdict_reason or '—' }}</p>
     <div class="banner-meta">
       <span>分析方式 <b>{{ '大模型 + 规则引擎' if sub.analysis_mode == 'llm' else '规则引擎' }}{% if sub.llm_model %}（{{ sub.llm_model }}）{% endif %}</b></span>
@@ -40,7 +41,7 @@
   <div>
     {% if dimensions %}
     <section class="panel">
-      <div class="panel-head"><div><h2>4 条规则的检查结果</h2></div><span class="panel-ico">{{ icon('target') }}</span></div>
+      <div class="panel-head"><div><h2>{{ dimensions|length }} 条规则的检查结果</h2></div><span class="panel-ico">{{ icon('target') }}</span></div>
       <div class="grid-3" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin:0">
         {% for d in dimensions %}
         <div class="card dim-card {% if d.hit %}dim-hit{% elif d.available %}dim-clear{% else %}dim-unknown{% endif %}" style="margin:0">

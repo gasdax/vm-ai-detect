@@ -51,6 +51,7 @@
     <div class="verdict {{ tone }}">
       <div>
         <div class="v">{{ sub.ai_level }}</div>
+        {% if sub.ai_mode and sub.ai_mode != '未发现' %}<p class="reason"><b>AI 参与方式：{{ sub.ai_mode }}{% if sub.ai_mode == 'AI 直接操作' %}（AI 代理直接进入虚拟机执行命令，学生没有动手）{% endif %}</b></p>{% endif %}
         <p class="reason">{{ sub.verdict_reason or '—' }}</p>
       </div>
       <div class="c"><b>{{ (sub.ai_score ~ '%') if sub.ai_score is not none else '—' }}</b><span>置信度</span></div>
@@ -71,7 +72,7 @@
     {% if sub.llm_error %}<p class="muted" style="font-size:13px">注：大模型调用失败，本次使用规则引擎结果（{{ sub.llm_error }}）。</p>{% endif %}
 
     {% if dimensions %}
-    <h2>4 条规则的检查结果</h2>
+    <h2>{{ dimensions|length }} 条规则的检查结果</h2>
     <table>
       <tr><th style="width:60px">编号</th><th style="width:170px">规则</th><th style="width:90px">结果</th><th>具体情况</th></tr>
       {% for d in dimensions %}

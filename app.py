@@ -48,6 +48,7 @@ SAMPLE_LOGS = {
     "ai_heavy": "是AI生成示例（全程1秒一条、零报错、复合命令）",
     "ai_light": "是AI生成示例（有快速段和复合命令，也有报错调试）",
     "ai_tool": "是AI生成示例（命令里调用了 AI 工具）",
+    "ai_agent": "是AI生成示例（AI 代理直接操作虚拟机，学生没动手）",
     "human": "不是AI生成示例（间隔正常、有报错和重试）",
     "uncertain": "无法判定示例（只有命令、无时间戳无输出）",
 }
@@ -127,6 +128,23 @@ OUTPUT_CSV = OUTPUT_DIR / "检测结果汇总.csv"
 _csv_lock = threading.Lock()
 
 
+def _migrate_csv() -> None:
+    """旧版汇总 CSV 没有「AI参与方式」列：在「判定结果」后补一列空值，保持新旧行对齐。"""
+    if not OUTPUT_CSV.exists():
+        return
+    with open(OUTPUT_CSV, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.reader(f))
+    if not rows or "AI参与方式" in rows[0] or "判定结果" not in rows[0]:
+        return
+    pos = rows[0].index("判定结果") + 1
+    rows[0].insert(pos, "AI参与方式")
+    for r in rows[1:]:
+        if len(r) >= pos:
+            r.insert(pos, "")
+    with open(OUTPUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
+        csv.writer(f).writerows(rows)
+
+
 def output_result(submission_id: int) -> None:
     """每完成一条检测，就把结果追加到 output/检测结果汇总.csv，并打印到控制台，方便老师直接查看。"""
     row = get_submission(sid=submission_id)
@@ -135,28 +153,29 @@ def output_result(submission_id: int) -> None:
     evidence = json.loads(row["evidence"]) if row["evidence"] else []
     line = [
         row["finished_at"] or now_str(), row["student_no"], row["student_name"],
-        "%s:%s" % (row["host_ip"], row["ssh_port"]), row["ai_level"] or "",
+        "%s:%s" % (row["host_ip"], row["ssh_port"]), row["ai_level"] or "", row["ai_mode"] or "",
         row["ai_score"] if row["ai_score"] is not None else "",
         row["verdict_reason"] or "", row["result_file_name"] or "",
         " | ".join(evidence) if row["ai_level"] != analyzer.VERDICT_NOCONN else (row["log_error"] or ""),
     ]
     with _csv_lock:
+        _migrate_csv()
         new = not OUTPUT_CSV.exists()
         with open(OUTPUT_CSV, "a", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
             if new:
-                w.writerow(["完成时间", "学号", "姓名", "虚拟机", "判定结果", "置信度", "判定理由", "实验结果文件", "详细依据"])
+                w.writerow(["完成时间", "学号", "姓名", "虚拟机", "判定结果", "AI参与方式", "置信度", "判定理由", "实验结果文件", "详细依据"])
             w.writerow(line)
     print("[检测完成] %s %s → %s（%s）" % (row["student_no"], row["student_name"], row["ai_level"], row["verdict_reason"] or ""), flush=True)
 
 
 def _save_verdict(conn, submission_id, started, *, verdict, confidence=None, reason="",
                   log_text=None, log_error=None, evidence=None, dimensions=None,
-                  metrics=None, mode="rule", model="", llm_error=None):
+                  metrics=None, mode="rule", model="", llm_error=None, ai_mode=""):
     conn.execute(
         """UPDATE submissions SET status='done', finished_at=?, duration_seconds=?,
            log_text=?, log_error=?, ai_level=?, ai_score=?, is_ai=?, verdict_reason=?,
-           evidence=?, dimensions=?, metrics=?, analysis_mode=?, llm_model=?, llm_error=?
+           evidence=?, dimensions=?, metrics=?, analysis_mode=?, llm_model=?, llm_error=?, ai_mode=?
            WHERE id=?""",
         (
             now_str(), round(time.time() - started, 2), log_text, log_error,
@@ -164,7 +183,7 @@ def _save_verdict(conn, submission_id, started, *, verdict, confidence=None, rea
             json.dumps(evidence or [], ensure_ascii=False),
             json.dumps(dimensions or [], ensure_ascii=False),
             json.dumps(metrics or {}, ensure_ascii=False),
-            mode, model, llm_error, submission_id,
+            mode, model, llm_error, ai_mode or "", submission_id,
         ),
     )
     conn.commit()
@@ -256,8 +275,10 @@ def run_analysis(submission_id: int) -> None:
         confidence = rule_result["confidence"]
         reason = rule_result["reason"]
         evidence = list(rule_result["evidence"])
+        ai_mode = rule_result["ai_mode"]
+        agent_hit = ai_mode == analyzer.MODE_AGENT
         insufficient = rule_result["metrics"]["command_count"] < analyzer.MIN_COMMANDS \
-            and not rule_result["metrics"]["ai_strong"]
+            and not rule_result["metrics"]["ai_strong"] and not agent_hit
         if llm_result:
             llm_evidence = ["【大模型】" + e for e in llm_result["evidence"]]
             if insufficient:
@@ -271,11 +292,13 @@ def run_analysis(submission_id: int) -> None:
                 # 规则与大模型不一致：以证据更强的一方为准，均不确定时给“无法判定”
                 evidence += llm_evidence
                 evidence.append("规则引擎结论「%s」与大模型结论「%s」不一致" % (verdict, llm_result["verdict"]))
-                if rule_result["metrics"]["ai_strong"]:
-                    pass  # 有 AI 工具直接证据，维持规则结论
+                if rule_result["metrics"]["ai_strong"] or agent_hit:
+                    pass  # 有 AI 工具 / AI 直接操作的直接证据，维持规则结论
                 else:
                     verdict, confidence = analyzer.VERDICT_UNKNOWN, None
                     reason = "规则引擎与大模型结论不一致，需老师人工复核"
+                    if ai_mode == analyzer.MODE_PASTE:
+                        ai_mode = analyzer.MODE_NONE
             if llm_result.get("summary"):
                 evidence.append("【大模型总结】" + llm_result["summary"])
 
@@ -284,7 +307,7 @@ def run_analysis(submission_id: int) -> None:
             reason=reason, log_text=log_text, evidence=evidence,
             dimensions=rule_result["dimensions"], metrics=rule_result["metrics"],
             mode=mode, model=settings.get("model", "") if mode == "llm" else "",
-            llm_error=llm_error,
+            llm_error=llm_error, ai_mode=ai_mode,
         )
         output_result(submission_id)
     except Exception as exc:
@@ -323,7 +346,9 @@ def submit():
     if not student_name:
         errors.append("请填写姓名")
     if not host_ip:
-        errors.append("请填写虚拟机 IP 地址")
+        errors.append("请填写本地电脑 IP（10 网段开头）")
+    elif log_source == "ssh" and not re.fullmatch(r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}", host_ip):
+        errors.append("本地电脑 IP 必须是 10 网段（以 10. 开头），具体参考实验四第 4 小任务")
     try:
         ssh_port = int(port_text)
         if not (1 <= ssh_port <= 65535):
@@ -429,6 +454,7 @@ def _result_payload(row) -> dict:
         "verdict": row["ai_level"],
         "confidence": row["ai_score"],
         "reason": row["verdict_reason"],
+        "ai_mode": row["ai_mode"],
         "is_ai": bool(row["is_ai"]) if row["is_ai"] is not None else None,
         "evidence": json.loads(row["evidence"]) if row["evidence"] else [],
         "dimensions": json.loads(row["dimensions"]) if row["dimensions"] else [],
@@ -524,7 +550,8 @@ def admin_dashboard():
                FROM submissions s LEFT JOIN appeals a ON a.submission_id=s.id
                ORDER BY s.id DESC"""
         ).fetchall()
-    stats = {"total": len(rows), "ai": 0, "human": 0, "unknown": 0, "noconn": 0, "appeals": 0}
+    stats = {"total": len(rows), "ai": 0, "human": 0, "unknown": 0, "noconn": 0, "appeals": 0,
+             "agent": 0, "paste": 0}
     key = {
         analyzer.VERDICT_AI: "ai", analyzer.VERDICT_HUMAN: "human",
         analyzer.VERDICT_UNKNOWN: "unknown", analyzer.VERDICT_NOCONN: "noconn",
@@ -532,6 +559,10 @@ def admin_dashboard():
     for r in rows:
         if r["status"] == "done" and r["ai_level"] in key:
             stats[key[r["ai_level"]]] += 1
+            if r["ai_mode"] in (analyzer.MODE_AGENT, analyzer.MODE_SUSPECT):
+                stats["agent"] += 1
+            elif r["ai_mode"] == analyzer.MODE_PASTE:
+                stats["paste"] += 1
         if r["appeal_status"] == "pending":
             stats["appeals"] += 1
     return render_template("admin_dashboard.html", rows=rows, stats=stats)
@@ -688,7 +719,7 @@ def build_summary_xlsx(rows) -> bytes:
     ws = wb.active
     ws.title = "AI检测汇总"
     headers = [
-        "学号", "姓名", "虚拟机", "判定结果", "置信度", "判定理由", "详细依据",
+        "学号", "姓名", "虚拟机", "判定结果", "AI参与方式", "置信度", "判定理由", "详细依据",
         "实验结果文件", "提交时间", "检测用时(秒)", "申诉状态", "老师最终评分",
     ]
     ws.append(headers)
@@ -719,15 +750,20 @@ def build_summary_xlsx(rows) -> bytes:
         )
         ws.append([
             r["student_no"], r["student_name"], "%s:%s" % (r["host_ip"], r["ssh_port"]),
-            verdict, r["ai_score"] if r["ai_score"] is not None else "-",
+            verdict, (r["ai_mode"] or "-") if r["status"] == "done" else "-",
+            r["ai_score"] if r["ai_score"] is not None else "-",
             r["verdict_reason"] or "", evidence, r["result_file_name"] or "",
             r["created_at"], r["duration_seconds"] or "-", appeal_status,
             r["teacher_score"] if r["teacher_score"] is not None else "-",
         ])
         if verdict in fills:
             ws.cell(row=ws.max_row, column=4).fill = PatternFill("solid", fgColor=fills[verdict])
+        if r["ai_mode"] == analyzer.MODE_AGENT:
+            c = ws.cell(row=ws.max_row, column=5)
+            c.fill = PatternFill("solid", fgColor="C00000")
+            c.font = Font(bold=True, color="FFFFFF")
 
-    widths = [14, 10, 20, 14, 8, 40, 80, 24, 20, 12, 10, 12]
+    widths = [14, 10, 20, 14, 18, 8, 40, 80, 24, 20, 12, 10, 12]
     for i, width in enumerate(widths):
         ws.column_dimensions[chr(65 + i)].width = width
     for row in ws.iter_rows(min_row=2):
@@ -822,6 +858,7 @@ def admin_seed_demo():
         ("DEMO2026004", "赵六", "ai_tool"),
         ("DEMO2026005", "孙七", "uncertain"),
         ("DEMO2026006", "周八", None),   # 模拟无法链接虚拟机
+        ("DEMO2026007", "吴九", "ai_agent"),
     ]
     created = 0
     with db.closing(db.connect()) as conn:
@@ -833,7 +870,7 @@ def admin_seed_demo():
                 continue
             if sample:
                 log_text = (SAMPLE_DIR / (sample + ".log")).read_text(encoding="utf-8")
-                result = analyzer.analyze_log(log_text)
+                result = analyzer.analyze_log(log_text, vm_checked=(sample == "ai_agent"))
                 log_error = None
             else:
                 log_text = None
@@ -850,8 +887,8 @@ def admin_seed_demo():
                     ssh_password_enc, log_source, demo_log, uploaded_log, status,
                     created_at, started_at, finished_at, duration_seconds, log_text, log_error,
                     ai_level, ai_score, is_ai, verdict_reason, evidence, dimensions, metrics,
-                    analysis_mode, llm_model, result_file_name)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,'done',?,?,?,?,?,?,?,?,?,?,?,?,?,'rule','演示数据',?)""",
+                    analysis_mode, llm_model, result_file_name, ai_mode)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,'done',?,?,?,?,?,?,?,?,?,?,?,?,?,'rule','演示数据',?,?)""",
                 (
                     token, student_no, name, "192.168.56.%d" % (10 + created), 22, "student",
                     "", "demo", sample or "", "", now_str(), now_str(), now_str(),
@@ -860,7 +897,7 @@ def admin_seed_demo():
                     json.dumps(result["evidence"], ensure_ascii=False),
                     json.dumps(result["dimensions"], ensure_ascii=False),
                     json.dumps(result["metrics"], ensure_ascii=False),
-                    "（演示数据无文件）",
+                    "（演示数据无文件）", result.get("ai_mode", ""),
                 ),
             )
             created += 1

@@ -583,6 +583,21 @@ details.more .more-body {
   background: var(--primary-soft); color: var(--primary); border: 1px solid #cfe0ec; cursor: pointer;
 }
 .notice-link:hover { text-decoration: none; background: #dcebf5; }
+.notice-danger { background: var(--ai-bg); border-color: var(--ai-line); }
+.notice-danger .notice-ico { background: #fde2e2; color: var(--ai); }
+.notice-danger .notice-tag { color: #fff; background: var(--ai); border-color: var(--ai); }
+.notice-danger .notice-text b { color: var(--ai); }
+
+/* AI 参与方式标签 */
+.mode-tag {
+  display: inline-block; margin-left: 6px; font-size: 12.5px; font-weight: 600; line-height: 1.5;
+  padding: 1px 8px; border-radius: 6px; white-space: nowrap; vertical-align: middle; border: 1px solid transparent;
+}
+.mode-agent   { background: var(--ai); color: #fff; }
+.mode-suspect { background: #fff; color: var(--ai); border-color: var(--ai-line); border-style: dashed; }
+.mode-paste   { background: var(--unknown-bg); color: var(--unknown); border-color: var(--unknown-line); }
+.mode-big { font-size: 15px; padding: 4px 12px; margin: 0 0 10px; }
+.banner .mode-agent { background: #fff; color: var(--ai); }
 
 /* 区块卡片 */
 .panel { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 24px 26px; margin-bottom: 18px; box-shadow: 0 1px 3px rgba(17, 40, 60, .04); }

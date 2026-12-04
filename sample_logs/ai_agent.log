@@ -1,0 +1,39 @@
+# 虚拟机主机名：ubuntu-lab
+# ---- bash history ----
+#1764160201
+ls
+#1764160215
+ip a
+#1764160240
+exit
+# ---- sudo 日志（来自 /var/log/auth.log，带时间戳）----
+[2026-11-26 20:31:02] $ sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+[2026-11-26 20:31:40] $ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx mysql-server
+[2026-11-26 20:33:05] $ sudo systemctl enable --now nginx
+[2026-11-26 20:33:07] $ sudo systemctl status nginx --no-pager
+[2026-11-26 20:33:20] $ sudo bash -c cat > /etc/nginx/sites-available/default <<'EOF' server { listen 80; root /var/www/html; } EOF
+[2026-11-26 20:33:22] $ sudo nginx -t
+[2026-11-26 20:33:24] $ sudo systemctl reload nginx
+[2026-11-26 20:34:10] $ sudo mysql -e CREATE DATABASE lab;
+# ---- 操作方式证据 ----
+SUDO|2026-11-26 20:31:02|unknown|DEBIAN_FRONTEND=noninteractive apt-get update -qq
+SUDO|2026-11-26 20:31:40|unknown|DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx mysql-server
+SUDO|2026-11-26 20:33:05|unknown|systemctl enable --now nginx
+SUDO|2026-11-26 20:33:07|unknown|systemctl status nginx --no-pager
+SUDO|2026-11-26 20:33:20|unknown|bash -c cat > /etc/nginx/sites-available/default <<'EOF' ...
+SUDO|2026-11-26 20:33:22|unknown|nginx -t
+SUDO|2026-11-26 20:33:24|unknown|systemctl reload nginx
+SUDO|2026-11-26 20:34:10|unknown|mysql -e CREATE DATABASE lab;
+SSH_LOGIN|2026-11-26 20:30:55|10.12.34.56
+SSH_LOGIN|2026-11-26 20:31:38|10.12.34.56
+SSH_LOGIN|2026-11-26 20:33:03|10.12.34.56
+SSH_LOGIN|2026-11-26 20:33:18|10.12.34.56
+SSH_LOGIN|2026-11-26 20:34:08|10.12.34.56
+SSH_LOGIN|2026-11-26 20:10:00|10.12.34.56
+SSH_SESSION|2026-11-26 20:30:55|8
+SSH_SESSION|2026-11-26 20:31:38|85
+SSH_SESSION|2026-11-26 20:33:03|6
+SSH_SESSION|2026-11-26 20:33:18|7
+SSH_SESSION|2026-11-26 20:34:08|4
+TTY_LOGIN|2026-11-26 20:10:00|pts/0|10.12.34.56
+APT|2026-11-26 20:31:41|apt-get install -y -qq nginx mysql-server|student (1000)

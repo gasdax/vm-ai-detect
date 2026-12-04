@@ -19,7 +19,7 @@
 <div class="notice">
   <span class="notice-ico">{{ icon('bell') }}</span>
   <span class="notice-tag">提交前</span>
-  <span class="notice-text">请确认虚拟机已开机并开启 SSH，没装过的话在虚拟机里执行 <code>sudo apt install -y openssh-server</code></span>
+  <span class="notice-text">请确认虚拟机已开机、已开启 SSH，并已按实验四第 4 小任务把虚拟机 22 端口映射到本地电脑</span>
   <a class="notice-link" href="#tips">怎么让结果更准 ›</a>
 </div>
 
@@ -36,12 +36,12 @@
     </div>
     <div class="stage">
       <div class="stage-top"><span class="stage-no">2</span></div>
-      <b>进入虚拟机检测</b><small>系统 SSH 登录，只读采集记录</small>
+      <b>进入虚拟机检测</b><small>经本地电脑端口映射 SSH 登录，只读采集</small>
       <div class="stage-bar"><span style="width:0"></span></div>
     </div>
     <div class="stage">
       <div class="stage-top"><span class="stage-no">3</span></div>
-      <b>按 4 条规则判定</b><small>规则引擎 + 大模型复核</small>
+      <b>按 5 条规则判定</b><small>规则引擎 + 大模型复核</small>
       <div class="stage-bar"><span style="width:0"></span></div>
     </div>
     <div class="stage">
@@ -86,13 +86,14 @@
     <div class="form-section">
       <h3 class="section-title"><span class="no">3</span>你的虚拟机怎么连</h3>
       <div class="form-row">
-        <label><span class="field-label">虚拟机 IP 地址<em>*</em></span>
-          <input type="text" name="host_ip" maxlength="64" required placeholder="例如 192.168.56.101">
-          <span class="field-hint">在虚拟机终端输入 <code>ip a</code> 可以看到</span>
+        <label><span class="field-label">本地电脑 IP（10 网段开头）<em>*</em></span>
+          <input type="text" name="host_ip" maxlength="64" required placeholder="例如 10.12.34.56"
+                 pattern="10\.\d{1,3}\.\d{1,3}\.\d{1,3}" title="请填写以 10. 开头的本地电脑 IP，例如 10.12.34.56">
+          <span class="field-hint">填你自己电脑（不是虚拟机）的 IP，以 10. 开头。在电脑的命令行输入 <code>ipconfig</code> 查看。具体参考实验四第 4 小任务</span>
         </label>
-        <label><span class="field-label">SSH 端口<em>*</em></span>
-          <input type="number" name="ssh_port" min="1" max="65535" value="22" required>
-          <span class="field-hint">没改过就是 22</span>
+        <label><span class="field-label">SSH 映射到本地电脑的端口<em>*</em></span>
+          <input type="number" name="ssh_port" min="1" max="65535" required placeholder="例如 2222">
+          <span class="field-hint">虚拟机 22 端口转发到本地电脑上的端口号（NAT 端口转发里的「主机端口」）。具体参考实验四第 4 小任务</span>
         </label>
       </div>
       <div class="form-row" style="margin-top:16px">
@@ -159,8 +160,8 @@
   <div class="tile">
     <span class="tile-ico">{{ icon('target') }}</span>
     <div class="tile-label">判定规则</div>
-    <div class="tile-value">4 <small>条</small></div>
-    <div class="tile-sub">间隔太短 · 零报错 · 长串命令 · AI 工具</div>
+    <div class="tile-value">5 <small>条</small></div>
+    <div class="tile-sub">间隔太短 · 零报错 · 长串命令 · AI 工具 · AI 代操作</div>
   </div>
   <div class="tile">
     <span class="tile-ico orange">{{ icon('shield') }}</span>
@@ -184,9 +185,10 @@
       <li><span class="rule-key">D2</span><span><b>一次报错都没有</b>真实操作一般会遇到拼写、权限、配置等报错</span></li>
       <li><span class="rule-key">D3</span><span><b>很多长串命令</b>一条命令里用 &amp;&amp; ; | 串了 3 个以上动作</span></li>
       <li><span class="rule-key">D4</span><span><b>用过 AI 工具</b>调用过 AI 命令行工具或接口，或脚本明显是 AI 写的</span></li>
+      <li><span class="rule-key">D5</span><span><b>AI 直接操作虚拟机</b>命令不是在终端里敲的，而是 AI 代理（Claude Code、Codex、Cursor 等）远程直接执行的，学生自己没动手</span></li>
     </ul>
     <ul class="legend">
-      <li><span class="badge badge-heavy">是AI生成</span><br>D4 有直接证据，或命中 2 条及以上</li>
+      <li><span class="badge badge-heavy">是AI生成</span><br>D5 命中、D4 有直接证据，或命中 2 条及以上</li>
       <li><span class="badge badge-human">不是AI生成</span><br>没有命中任何一条，且记录足够</li>
       <li><span class="badge badge-light">无法判定</span><br>记录太少、只命中 1 条，交给老师看</li>
       <li><span class="badge badge-noconn">无法链接虚拟机</span><br>连不上虚拟机，检查后可以重新提交</li>

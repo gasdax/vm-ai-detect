@@ -120,6 +120,7 @@ MIGRATIONS = {
     "result_file_path": "TEXT NOT NULL DEFAULT ''",   # 保存到 data/uploads 下的相对路径
     "verdict_reason": "TEXT",
     "stage": "TEXT NOT NULL DEFAULT ''",   # 检测进度：connect / collect / rules / llm / done
+    "ai_mode": "TEXT NOT NULL DEFAULT ''",  # AI 参与方式：AI 直接操作 / AI 给命令·学生执行 / 疑似 AI 直接操作 / 未发现
 }
 
 
