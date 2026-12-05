@@ -19,6 +19,12 @@
       <a class="bbtn solid" href="{{ url_for('admin_export_zip', ids=sub.id) }}">{{ icon('download') }}导出该生结果与报告</a>
       <a class="bbtn" href="{{ url_for('admin_report', sid=sub.id) }}" target="_blank">查看检测报告</a>
       {% if sub.result_file_path %}<a class="bbtn" href="{{ url_for('admin_result_file', sid=sub.id) }}">下载实验结果</a>{% endif %}
+      {% if can_rejudge(sub) %}
+      <form method="post" action="{{ url_for('admin_rejudge', sid=sub.id) }}" style="margin:0"
+            onsubmit="return confirm('用已保存的虚拟机采集记录，按最新规则重新判定？\n不会再登录学生虚拟机，原结论会被覆盖（判定依据里会注明原结论）。');">
+        <button class="bbtn" type="submit">重新判定</button>
+      </form>
+      {% endif %}
     </div>
   </div>
   {% if sub.ai_score is not none %}{{ ring(sub.ai_score, sub.ai_score, '%', '置信度') }}{% else %}{{ ring(0, '—', '', '置信度') }}{% endif %}

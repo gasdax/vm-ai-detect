@@ -69,11 +69,12 @@ app.jinja_env.globals["verdict_class"] = lambda v: {
     "是AI生成": "badge-heavy", "不是AI生成": "badge-human",
     "无法判定": "badge-light", "无法链接虚拟机": "badge-noconn",
 }.get(v or "", "badge-noconn")
+app.jinja_env.globals["can_rejudge"] = lambda row: can_rejudge(row)
 app.jinja_env.globals["verdict_tone"] = lambda v: {
     "是AI生成": "v-ai", "不是AI生成": "v-human",
     "无法判定": "v-unknown", "无法链接虚拟机": "v-noconn",
 }.get(v or "", "v-noconn")
-executor =ThreadPoolExecutor(max_workers=8, thread_name_prefix="analysis")
+executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="analysis")
 
 
 # ---------------- 通用工具 ----------------
@@ -218,6 +219,66 @@ def _previous_check_times(conn, row) -> list[float]:
     return times
 
 
+def _judge_and_save(conn, submission_id: int, started: float, log_text: str, vm_checked: bool,
+                    t: float | None = None, note: str | None = None) -> None:
+    """规则引擎 + 大模型复核，保存结论。t 为上一阶段开始时间（None 表示不做进度动画，用于老师重新判定）。"""
+    # ---------- 第 2 步：规则引擎 ----------
+    t = _set_stage(conn, submission_id, "rules", t)
+    rule_result = analyzer.analyze_log(log_text, vm_checked=vm_checked)
+
+    # ---------- 第 3 步：调用大模型复核 ----------
+    t = _set_stage(conn, submission_id, "llm", t)
+    settings = db.get_llm_settings()
+    llm_error = None
+    llm_result = None
+    mode = "rule"
+    if settings["enabled"]:
+        try:
+            llm_result = llm_client.analyze_with_llm(settings, log_text, rule_result)
+            mode = "llm"
+        except Exception as exc:
+            llm_error = str(exc)
+
+    verdict = rule_result["verdict"]
+    confidence = rule_result["confidence"]
+    reason = rule_result["reason"]
+    evidence = ([note] if note else []) + list(rule_result["evidence"])
+    ai_mode = rule_result["ai_mode"]
+    agent_hit = ai_mode in (analyzer.MODE_AGENT, analyzer.MODE_PARTIAL)
+    insufficient = rule_result["metrics"]["command_count"] < analyzer.MIN_COMMANDS \
+        and not rule_result["metrics"]["ai_strong"] and not agent_hit
+    if llm_result:
+        llm_evidence = ["【大模型】" + e for e in llm_result["evidence"]]
+        if insufficient:
+            # 样本太少时不允许大模型给出确定结论
+            evidence += llm_evidence + ["样本不足，最终结论保持「无法判定」"]
+        elif llm_result["verdict"] == verdict:
+            evidence += llm_evidence
+            if llm_result.get("confidence") is not None and confidence is not None:
+                confidence = round((confidence + llm_result["confidence"]) / 2)
+        else:
+            # 规则与大模型不一致：以证据更强的一方为准，均不确定时给“无法判定”
+            evidence += llm_evidence
+            evidence.append("规则引擎结论「%s」与大模型结论「%s」不一致" % (verdict, llm_result["verdict"]))
+            if rule_result["metrics"]["ai_strong"] or agent_hit:
+                pass  # 有 AI 工具 / AI 直接操作的直接证据，维持规则结论
+            else:
+                verdict, confidence = analyzer.VERDICT_UNKNOWN, None
+                reason = "规则引擎与大模型结论不一致，需老师人工复核"
+                if ai_mode == analyzer.MODE_PASTE:
+                    ai_mode = analyzer.MODE_NONE
+        if llm_result.get("summary"):
+            evidence.append("【大模型总结】" + llm_result["summary"])
+
+    _save_verdict(
+        conn, submission_id, started, verdict=verdict, confidence=confidence,
+        reason=reason, log_text=log_text, evidence=evidence,
+        dimensions=rule_result["dimensions"], metrics=rule_result["metrics"],
+        mode=mode, model=settings.get("model", "") if mode == "llm" else "",
+        llm_error=llm_error, ai_mode=ai_mode,
+    )
+
+
 def run_analysis(submission_id: int) -> None:
     started = time.time()
     conn = db.connect()
@@ -270,61 +331,7 @@ def run_analysis(submission_id: int) -> None:
 
         t = _set_stage(conn, submission_id, "collect", t)
 
-        # ---------- 第 2 步：规则引擎 ----------
-        t = _set_stage(conn, submission_id, "rules", t)
-        rule_result = analyzer.analyze_log(log_text, vm_checked=vm_checked)
-
-        # ---------- 第 3 步：调用大模型复核 ----------
-        t = _set_stage(conn, submission_id, "llm", t)
-        settings = db.get_llm_settings()
-        llm_error = None
-        llm_result = None
-        mode = "rule"
-        if settings["enabled"]:
-            try:
-                llm_result = llm_client.analyze_with_llm(settings, log_text, rule_result)
-                mode = "llm"
-            except Exception as exc:
-                llm_error = str(exc)
-
-        verdict = rule_result["verdict"]
-        confidence = rule_result["confidence"]
-        reason = rule_result["reason"]
-        evidence = list(rule_result["evidence"])
-        ai_mode = rule_result["ai_mode"]
-        agent_hit = ai_mode in (analyzer.MODE_AGENT, analyzer.MODE_PARTIAL)
-        insufficient = rule_result["metrics"]["command_count"] < analyzer.MIN_COMMANDS \
-            and not rule_result["metrics"]["ai_strong"] and not agent_hit
-        if llm_result:
-            llm_evidence = ["【大模型】" + e for e in llm_result["evidence"]]
-            if insufficient:
-                # 样本太少时不允许大模型给出确定结论
-                evidence += llm_evidence + ["样本不足，最终结论保持「无法判定」"]
-            elif llm_result["verdict"] == verdict:
-                evidence += llm_evidence
-                if llm_result.get("confidence") is not None and confidence is not None:
-                    confidence = round((confidence + llm_result["confidence"]) / 2)
-            else:
-                # 规则与大模型不一致：以证据更强的一方为准，均不确定时给“无法判定”
-                evidence += llm_evidence
-                evidence.append("规则引擎结论「%s」与大模型结论「%s」不一致" % (verdict, llm_result["verdict"]))
-                if rule_result["metrics"]["ai_strong"] or agent_hit:
-                    pass  # 有 AI 工具 / AI 直接操作的直接证据，维持规则结论
-                else:
-                    verdict, confidence = analyzer.VERDICT_UNKNOWN, None
-                    reason = "规则引擎与大模型结论不一致，需老师人工复核"
-                    if ai_mode == analyzer.MODE_PASTE:
-                        ai_mode = analyzer.MODE_NONE
-            if llm_result.get("summary"):
-                evidence.append("【大模型总结】" + llm_result["summary"])
-
-        _save_verdict(
-            conn, submission_id, started, verdict=verdict, confidence=confidence,
-            reason=reason, log_text=log_text, evidence=evidence,
-            dimensions=rule_result["dimensions"], metrics=rule_result["metrics"],
-            mode=mode, model=settings.get("model", "") if mode == "llm" else "",
-            llm_error=llm_error, ai_mode=ai_mode,
-        )
+        _judge_and_save(conn, submission_id, started, log_text, vm_checked, t)
         output_result(submission_id)
     except Exception as exc:
         try:
@@ -335,6 +342,38 @@ def run_analysis(submission_id: int) -> None:
             conn.commit()
         except Exception:
             pass
+    finally:
+        conn.close()
+
+
+def can_rejudge(row) -> bool:
+    """有采集记录的已完成提交才能重新判定（连不上虚拟机的没有记录，只能让学生重新提交）。"""
+    return row["status"] == "done" and bool((row["log_text"] or "").strip())
+
+
+def rejudge(submission_id: int) -> None:
+    """老师触发：用已保存的虚拟机采集记录，按最新规则（+ 大模型）重新判定，不再登录虚拟机。"""
+    started = time.time()
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT * FROM submissions WHERE id=?", (submission_id,)).fetchone()
+        if not row or not (row["log_text"] or "").strip():
+            return
+        note = "【重新判定】%s 老师按最新规则重新判定（原结论：%s%s）" % (
+            now_str(), row["ai_level"] or "—",
+            "，AI 参与方式：%s" % row["ai_mode"] if row["ai_mode"] else "")
+        conn.execute("UPDATE submissions SET status='running', stage='rules' WHERE id=?", (submission_id,))
+        conn.commit()
+        try:
+            _judge_and_save(conn, submission_id, started, row["log_text"],
+                            row["log_source"] == "ssh", None, note)
+        except Exception as exc:
+            # 失败时保留原结论
+            conn.execute("UPDATE submissions SET status='done', stage='done', llm_error=? WHERE id=?",
+                         ("重新判定失败：%s" % exc, submission_id))
+            conn.commit()
+            return
+        output_result(submission_id)
     finally:
         conn.close()
 
@@ -604,6 +643,42 @@ def admin_submission(sid):
         evidence=evidence,
         metrics=metrics,
     )
+
+
+@app.route("/admin/submission/<int:sid>/rejudge", methods=["POST"])
+@admin_required
+def admin_rejudge(sid):
+    row = get_submission(sid=sid)
+    if not row:
+        abort(404)
+    if not can_rejudge(row):
+        flash("这条提交没有虚拟机采集记录（或还在检测中），无法重新判定；连不上虚拟机的请让学生重新提交。", "error")
+    else:
+        executor.submit(rejudge, sid)
+        flash("已开始按最新规则重新判定（不会再登录虚拟机），通常几秒内完成，稍后刷新页面查看。", "ok")
+    return redirect(url_for("admin_submission", sid=sid))
+
+
+@app.route("/admin/rejudge", methods=["POST"])
+@admin_required
+def admin_rejudge_many():
+    ids = sorted({int(x) for x in request.form.getlist("ids") if str(x).strip().isdigit()})
+    if not ids:
+        flash("请先勾选要重新判定的学生。", "error")
+        return redirect(url_for("admin_dashboard"))
+    ok, skipped = 0, 0
+    for sid in ids:
+        row = get_submission(sid=sid)
+        if row and can_rejudge(row):
+            executor.submit(rejudge, sid)
+            ok += 1
+        else:
+            skipped += 1
+    msg = "已开始重新判定 %d 名学生，稍后刷新查看结果。" % ok
+    if skipped:
+        msg += "另有 %d 名没有采集记录（如连不上虚拟机）或还在检测中，已跳过。" % skipped
+    flash(msg, "ok" if ok else "error")
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.route("/admin/submission/<int:sid>/review", methods=["POST"])

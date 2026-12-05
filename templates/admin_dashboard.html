@@ -69,9 +69,11 @@
   <form method="post" action="{{ url_for('admin_export_zip') }}" id="exportForm">
   <div class="export-bar">
     <span>{{ icon('download') }}</span>
-    <span title="每个学生一个文件夹：检测报告 + 虚拟机采集记录 + 实验结果原文件；压缩包根目录附汇总 Excel">导出结果与报告<span class="muted">（每人一个文件夹，打包成压缩包）</span></span>
+    <span title="每个学生一个文件夹：检测报告 + 虚拟机采集记录 + 实验结果原文件；压缩包根目录附汇总 Excel">批量操作<span class="muted">（勾选学生）</span></span>
     <span class="grow"></span>
     <span class="sel-count" id="selCount">已选 0 人</span>
+    <button class="btn btn-ghost" type="submit" id="rejudgeSelBtn" disabled formaction="{{ url_for('admin_rejudge_many') }}"
+            onclick="return confirm('用已保存的采集记录，按最新规则重新判定选中的学生？不会再登录虚拟机，原结论会被覆盖。');">重新判定</button>
     <button class="btn btn-ghost" type="submit" id="exportSelBtn" disabled>导出选中学生</button>
     <a class="btn btn-primary" href="{{ url_for('admin_export_zip') }}">导出全部</a>
   </div>
@@ -144,7 +146,8 @@
     document.getElementById('selCount').textContent = '已选 ' + n + ' 人';
     const btn = document.getElementById('exportSelBtn');
     btn.disabled = n === 0;
-    btn.textContent = n ? '导出选中的 ' + n + ' 人' : '导出选中学生';
+    document.getElementById('rejudgeSelBtn').disabled = n === 0;
+    btn.textContent = n ? '导出选中 ' + n + ' 人' : '导出选中学生';
     const vis = visibleCks();
     checkAll.checked = vis.length > 0 && vis.every(c => c.checked);
     checkAll.indeterminate = !checkAll.checked && vis.some(c => c.checked);
