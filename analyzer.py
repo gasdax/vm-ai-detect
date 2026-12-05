@@ -1,23 +1,28 @@
 """AI 操作痕迹规则分析引擎（5 个维度 + 4 种最终结论 + AI 参与方式）。
 
+核心原则：最重要的证据是“命令不是学生在终端里输入的，而是 AI 传进来执行的”（D5）。
+实验内容本身可能就是部署/调用大模型（如 AIGC 平台），所以 curl 调大模型 API、pip 装 openai 等 SDK、
+ollama 跑模型都属于实验操作，不作为使用 AI 代做的证据。
+
 ==================== 判定规则（老师/学生均可见） ====================
 维度 D1 命令时间间隔极短
     需要 ≥6 条带时间戳的命令（来自带时间的 history、终端日志或 sudo 日志）。
-    相邻命令间隔 ≤2 秒的次数 ≥3 次 → 命中。人工阅读、思考、敲键盘，连续多条命令 2 秒内完成几乎不可能，
-    而“从 AI 对话框复制整段命令粘贴执行”会产生这种特征。
+    相邻命令间隔 ≤2 秒的次数 ≥3 次（且占比 ≥15%）→ 命中。同一条 && 命令拆出的多条 sudo 不算。
+    “从 AI 对话框复制整段命令粘贴执行”会产生这种特征。
 维度 D2 操作全程几乎无报错
     需要日志里有命令执行输出（≥5 行）。命令 ≥6 条且没有任何 error / failed / not found /
     permission denied 等报错 → 命中。真实学生部署软件几乎都会遇到拼写、权限、配置报错。
 维度 D3 单条命令复合动作多
     一条命令里有 ≥3 个动作（用 && || ; | > 串联）记为复合命令。
-    复合命令 ≥2 条，或占全部命令 ≥25% → 命中。课堂只教单动作命令，长串复合命令是 AI 回答的典型写法。
-维度 D4 AI 工具 / AI 生成内容痕迹
-    强证据（直接判为 AI 生成）：命令历史里调用过 AI 工具或 AI 接口（codex、claude、aider、sgpt、ollama run、
-    curl api.openai.com / api.deepseek.com 等），或虚拟机内脚本带有明显 AI 生成特征
-    （echo 输出里带 ✅🚀 等 emoji、“# Step 1:” 式分步注释+彩色日志函数等）。
-    弱证据（计为 1 个命中）：虚拟机里装了 AI 命令行工具 / 有其配置目录 / pip 装了 openai 等 SDK，但没看到使用记录；
+    复合命令 ≥2 条且占全部命令 ≥10%，或占比 ≥25% → 命中。
+维度 D4 向 AI 求助的痕迹
+    强证据：在终端里启动过 AI 编程代理或向 AI 提问（claude、codex、aider、gemini、sgpt、gh copilot、llm "问题"），
+    安装过 AI 编程代理（npm 装 @openai/codex、@anthropic-ai/claude-code 等），
+    或虚拟机内脚本带有明显 AI 生成特征（echo 输出里带 ✅🚀 等 emoji、“# Step 1:” 式分步注释+彩色日志函数等）。
+    弱证据（计为 1 个命中）：装了 AI 命令行工具 / 有其配置目录但没看到使用记录；
     命令历史里有整段粘贴的「[200~ … ~」痕迹，或从 AI 回答里一起复制进来的 "# 1. …" 注释、"$ " 提示符、``` 标记。
-维度 D5 AI 直接操作虚拟机
+    不算证据：curl 调用大模型 API、pip 安装 openai 等 SDK、ollama 运行模型（可能是实验内容本身）。
+维度 D5 AI 直接操作虚拟机（最重要）
     AI 代理（Claude Code、Codex、Cursor/VS Code 远程智能体、Cline 等）是通过“ssh 虚拟机 命令”或在虚拟机里起子进程执行命令的，
     这些命令不会进 ~/.bash_history；在终端里敲/粘贴的 sudo 会记下终端号（pts/0），AI 代理执行的 sudo 没有终端号。
       强证据：sudo 记录里没有终端号的占一半以上；有 2 次以上软件安装在命令历史和终端 sudo 里都找不到；
@@ -34,40 +39,6 @@ AI 参与方式（与结论一起给出，老师重点看前两种）
     · 部分 AI 直接操作：D5 命中，但学生自己也在终端里做了不少操作
     · 疑似 AI 直接操作：D5 只有 1 条一般证据
     · AI 给命令·学生执行：结论为「是AI生成」，但命令都是学生在终端里敲/粘贴执行的
-    · 未发现：其余情况
-
-最终结论 + AI 参与方式）。
-
-==================== 判定规则（老师/学生均可见） ====================
-维度 D1 命令时间间隔极短
-    需要 ≥6 条带时间戳的命令（来自带时间的 history、终端日志或 sudo 日志）。
-    相邻命令间隔 ≤2 秒的次数 ≥3 次 → 命中。人工阅读、思考、敲键盘，连续多条命令 2 秒内完成几乎不可能，
-    而“从 AI 对话框复制整段命令粘贴执行”会产生这种特征。
-维度 D2 操作全程几乎无报错
-    需要日志里有命令执行输出（≥5 行）。命令 ≥6 条且没有任何 error / failed / not found /
-    permission denied 等报错 → 命中。真实学生部署软件几乎都会遇到拼写、权限、配置报错。
-维度 D3 单条命令复合动作多
-    一条命令里有 ≥3 个动作（用 && || ; | > 串联）记为复合命令。
-    复合命令 ≥2 条，或占全部命令 ≥25% → 命中。课堂只教单动作命令，长串复合命令是 AI 回答的典型写法。
-维度 D4 AI 工具 / AI 生成内容痕迹
-    强证据（直接判为 AI 生成）：命令历史里调用过 AI 工具或 AI 接口（codex、claude、aider、sgpt、ollama run、
-    curl api.openai.com / api.deepseek.com 等），或虚拟机内脚本带有明显 AI 生成特征
-    （echo 输出里带 ✅🚀 等 emoji、“# Step 1:” 式分步注释+彩色日志函数等）。
-    弱证据（计为 1 个命中）：虚拟机里装了 AI 命令行工具 / 有其配置目录 / pip 装了 openai 等 SDK，但没看到使用记录；
-    命令历史里有从 AI 对话里复制过来的残留（"$ " 提示符、``` 代码块标记、大段 # 注释）。
-维度 D5 AI 直接操作虚拟机（学生没动手）
-    AI 代理（Claude Code、Codex、Cursor/VS Code 远程智能体、Cline 等）是通过“非交互 SSH”或在虚拟机里起子进程执行命令的，
-    这些命令不会进 ~/.bash_history，留下的是另一类痕迹：
-      强证据：sudo 记录里 TTY=unknown 的占多数（命令不是在终端里敲的）；apt 装过的软件在命令历史里找不到对应命令；
-              虚拟机里有 AI 代理的会话记录（~/.claude/projects、~/.codex/sessions）或代理进程正在运行；
-              命令历史里启动过 claude / codex / aider / gemini 等会自己执行命令的 AI 代理。
-      一般证据：大量没有终端的 SSH 短会话；命令历史几乎为空但系统有实际改动；装有 AI 智能体扩展的 VS Code/Cursor 远程服务；
-              sudo 命令带 DEBIAN_FRONTEND=noninteractive、--no-pager、bash -c 等程序化写法。
-    有 1 条强证据，或 2 条一般证据 → 命中，直接判定为「是AI生成」，参与方式记为「AI 直接操作」。
-
-AI 参与方式（与结论一起给出，老师重点看第一种）
-    · AI 直接操作（学生未动手）：D5 命中
-    · AI 给命令·学生复制执行：结论为「是AI生成」但 D5 未命中（命令都是学生在终端里粘贴执行的）
     · 未发现：其余情况
 
 最终结论
@@ -118,14 +89,13 @@ ERROR_PATTERNS = [
     "404 not found", "500 internal server error",
 ]
 
-# D4：命令里直接使用 AI 工具 / AI 接口（强证据）
+# D4：在终端里向 AI 求助 / 启动 AI 编程代理（强证据）。
+# 注意：curl 调大模型 API、pip 装 openai 等 SDK、ollama 跑模型可能就是实验内容（如部署 AIGC 平台），不算证据。
 AI_CMD_PATTERNS = [
-    (re.compile(r"(^|[\s;&|])(codex|claude|aider|sgpt|tgpt|chatgpt|gemini|cursor-agent)(\s|$)"), "调用 AI 命令行工具"),
-    (re.compile(r"(^|[\s;&|])ollama\s+(run|pull)\b"), "使用 ollama 运行大模型"),
+    (re.compile(r"(^|[\s;&|])(codex|claude|aider|sgpt|tgpt|chatgpt|gemini|cursor-agent)(\s|$)"), "在终端里启动 AI 工具"),
+    (re.compile(r"(^|[\s;&|])pip3?\s+install\s+.*\b(shell-gpt|aider-chat)\b"), "安装终端 AI 助手"),
     (re.compile(r"(^|[\s;&|])gh\s+copilot\b"), "使用 GitHub Copilot CLI"),
     (re.compile(r"(^|[\s;&|])llm\s+(-m\s+\S+\s+)?[\"']"), "使用 llm 命令行提问"),
-    (re.compile(r"api\.openai\.com|api\.deepseek\.com|api\.anthropic\.com|generativelanguage\.googleapis|dashscope\.aliyuncs|open\.bigmodel\.cn|api\.moonshot\.cn", re.I), "直接请求大模型 API"),
-    (re.compile(r"pip3?\s+install\s+.*\b(openai|anthropic|shell-gpt|aider-chat|zhipuai|dashscope)\b"), "安装大模型 SDK/工具"),
     (re.compile(r"(npm|npx)\s+.*(@openai/codex|@anthropic-ai/claude-code|@google/gemini-cli)"), "安装 AI 编程助手"),
 ]
 EMOJI = re.compile("[\u2705\u274c\u2728\u26a0\U0001F300-\U0001FAFF]")
@@ -534,7 +504,9 @@ def analyze_log(text: str, vm_checked: bool = False) -> dict:
                 strong.append("脚本 %s 同时具有 %s 等 AI 生成特征" % (fname, "、".join(sig)))
             elif len(sig) == 2:
                 weak.append("脚本 %s 有 %s" % (fname, "、".join(sig)))
-    weak.extend("虚拟机中" + t for t in parsed.ai_tool_lines)
+    # pip 装的 SDK、ollama 可能是实验内容本身，不算痕迹
+    weak.extend("虚拟机中" + t for t in parsed.ai_tool_lines
+                if not t.startswith("pip 包") and "ollama" not in t)
     paste = parsed.comment_lines
     if parsed.paste_lines:
         weak.append("命令历史里有 %d 处整段粘贴留下的「[200~ … ~」痕迹，例如「%s」"
@@ -551,14 +523,14 @@ def analyze_log(text: str, vm_checked: bool = False) -> dict:
     elif weak:
         d4_detail = "发现间接痕迹（未见使用记录）：" + "；".join(weak)
     else:
-        d4_detail = "未发现 AI 工具调用、AI 接口请求或 AI 生成脚本特征" + (
+        d4_detail = "未发现在终端里向 AI 求助、启动 AI 工具或 AI 生成脚本的特征" + (
             "（已进入虚拟机检查工具与脚本）" if vm_checked else "（仅检查了命令文本）")
 
     dimensions = [
         {"key": "interval", "name": "命令时间间隔极短", "hit": d1_hit, "high": d1_hit and fast_ratio >= 0.5, "available": d1_avail, "detail": d1_detail},
         {"key": "zero_error", "name": "操作全程几乎无报错", "hit": d2_hit, "high": d2_hit and n >= 10, "available": d2_avail, "detail": d2_detail},
         {"key": "compound", "name": "单条命令复合动作多", "hit": d3_hit, "high": len(compounds) >= 3, "available": d3_avail, "detail": d3_detail},
-        {"key": "ai_trace", "name": "AI工具/AI生成内容痕迹", "hit": d4_hit, "high": bool(strong), "available": d4_avail, "detail": d4_detail},
+        {"key": "ai_trace", "name": "向 AI 求助的痕迹", "hit": d4_hit, "high": bool(strong), "available": d4_avail, "detail": d4_detail},
     ]
 
     # ---------- D5 AI 直接操作虚拟机 ----------

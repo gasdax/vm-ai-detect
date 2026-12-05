@@ -161,7 +161,7 @@
     <span class="tile-ico">{{ icon('target') }}</span>
     <div class="tile-label">判定规则</div>
     <div class="tile-value">5 <small>条</small></div>
-    <div class="tile-sub">间隔太短 · 零报错 · 长串命令 · AI 工具 · AI 代操作</div>
+    <div class="tile-sub">间隔太短 · 零报错 · 长串命令 · 向 AI 求助 · AI 代操作</div>
   </div>
   <div class="tile">
     <span class="tile-ico orange">{{ icon('shield') }}</span>
@@ -184,7 +184,7 @@
       <li><span class="rule-key">D1</span><span><b>命令间隔太短</b>连续好几条命令都在 2 秒内敲完，像是整段复制粘贴</span></li>
       <li><span class="rule-key">D2</span><span><b>一次报错都没有</b>真实操作一般会遇到拼写、权限、配置等报错</span></li>
       <li><span class="rule-key">D3</span><span><b>很多长串命令</b>一条命令里用 &amp;&amp; ; | 串了 3 个以上动作</span></li>
-      <li><span class="rule-key">D4</span><span><b>用过 AI 工具</b>调用过 AI 命令行工具或接口，或脚本明显是 AI 写的</span></li>
+      <li><span class="rule-key">D4</span><span><b>向 AI 求助</b>在终端里启动过 AI 编程助手或向 AI 提问，或脚本明显是 AI 写的（调用大模型 API 属于实验内容，不算）</span></li>
       <li><span class="rule-key">D5</span><span><b>AI 直接操作虚拟机</b>命令不是在终端里敲的（sudo 记录没有终端号），而是 AI 代理（Claude Code、Codex、Cursor 等）远程直接执行的</span></li>
     </ul>
     <ul class="legend">

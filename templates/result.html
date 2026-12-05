@@ -43,7 +43,7 @@
     <ol class="live-steps" id="liveSteps" data-stage="{{ data.stage }}">
       <li data-key="connect"><span class="ls-dot"></span><div><b>连接你的虚拟机</b><small>通过 SSH 登录 {{ sub.host_ip }}:{{ sub.ssh_port }}</small></div><em class="ls-state"></em></li>
       <li data-key="collect"><span class="ls-dot"></span><div><b>采集操作记录</b><small>读取命令历史、sudo 与登录日志、软件安装记录、AI 工具痕迹和脚本</small></div><em class="ls-state"></em></li>
-      <li data-key="rules"><span class="ls-dot"></span><div><b>按 5 条规则判定</b><small>命令间隔、报错情况、复合命令、AI 工具痕迹、是否 AI 直接操作</small></div><em class="ls-state"></em></li>
+      <li data-key="rules"><span class="ls-dot"></span><div><b>按 5 条规则判定</b><small>命令间隔、报错情况、复合命令、向 AI 求助痕迹、是否 AI 直接操作</small></div><em class="ls-state"></em></li>
       <li data-key="llm"><span class="ls-dot"></span><div><b>AI 大模型复核</b><small>大模型再看一遍证据，给出最终结论</small></div><em class="ls-state"></em></li>
     </ol>
   </section>

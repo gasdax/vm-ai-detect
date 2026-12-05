@@ -74,6 +74,26 @@ def test_heredoc_not_counted_as_commands():
     assert p.comment_lines == []
 
 
+def test_calling_llm_api_is_not_evidence():
+    """实验本身可能是部署/调用大模型：curl 调 API、pip 装 SDK、ollama 跑模型都不算用 AI 代做的证据。"""
+    text = "\n".join([
+        "# ---- bash history ----",
+        "pip3 install openai zhipuai",
+        "ollama run qwen2:0.5b",
+        'curl -sS --max-time 30 https://api.deepseek.com/models -H "Authorization: Bearer $KEY"',
+        'curl -sS --max-time 120 https://api.deepseek.com/chat/completions -H "Authorization: Bearer $KEY" -d @req.json',
+        "systemctl status nginx",
+        "ls",
+        "# ---- AI 工具痕迹 ----",
+        "# AI_TOOL: pip 包 openai 1.40.0",
+        "# AI_TOOL: 已安装命令 ollama (/usr/local/bin/ollama)",
+    ])
+    r = analyzer.analyze_log(text, vm_checked=True)
+    d4 = {d["key"]: d for d in r["dimensions"]}["ai_trace"]
+    assert not d4["hit"], d4["detail"]
+    assert r["verdict"] != analyzer.VERDICT_AI
+
+
 def test_unclosed_quote_does_not_swallow_history():
     text = "\n".join(["# ---- bash history ----", "echo \"hello", "ls", "pwd", "whoami"])
     p = analyzer.parse_log(text)
