@@ -59,10 +59,11 @@
   </section>
 
   {% else %}
-  <section class="banner {{ verdict_tone(data.verdict) }}">
+  {% set fb = data.feedback %}
+  <section class="banner {{ feedback_tone(fb) }}">
     <div>
-      <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 检测结论</div>
-      <h1>{{ data.verdict }}</h1>
+      <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 检测反馈{% if nth %} · 第 {{ nth }} 次检测（共 {{ attempts.limit }} 次）{% endif %}</div>
+      <h1>{{ fb }}</h1>
       <p>{{ data.reason or '—' }}</p>
       <div class="banner-meta">
         <span>实验结果 <b>{{ sub.result_file_name or '—' }}</b></span>
@@ -70,11 +71,12 @@
         <span>用时 <b>{{ data.duration }} 秒</b></span>
         <span>完成于 <b>{{ sub.finished_at }}</b></span>
       </div>
-      {% if data.verdict == '无法链接虚拟机' %}
-      <div class="banner-actions"><a class="bbtn solid" href="{{ url_for('index') }}#form">{{ icon('play') }}检查后重新提交</a></div>
-      {% elif not appeal %}
-      <div class="banner-actions"><a class="bbtn" href="#appeal">对结果有异议？写给老师</a></div>
-      {% endif %}
+      <div class="banner-actions">
+        {% if is_latest and attempts.remaining > 0 %}
+        <a class="bbtn{{ ' solid' if fb == '无法连接' }}" href="{{ url_for('index') }}#form">{{ icon('play') }}{{ '检查后重新提交' if fb == '无法连接' else '重新检测（还剩 %d 次）' % attempts.remaining }}</a>
+        {% endif %}
+        {% if fb != '无法连接' and not appeal %}<a class="bbtn" href="#appeal">对结果有异议？写给老师</a>{% endif %}
+      </div>
     </div>
     {% if data.confidence is not none %}
       {{ ring(data.confidence, data.confidence, '%', '置信度') }}
@@ -87,11 +89,18 @@
     <span class="notice-ico">{{ verdict_icon(data.verdict) }}</span>
     <span class="notice-tag">接下来</span>
     <span class="notice-text">
-      {% if data.verdict == '无法链接虚拟机' %}这次不算提交。请检查：虚拟机已开机、已开启 SSH；填的是本地电脑的 10 网段 IP 和映射端口（参考实验四第 4 小任务）；账号密码正确，然后重新提交。
-      {% elif data.verdict == '不是AI生成' %}你的实验已顺利提交，没有发现 AI 代做痕迹，不需要再做什么，可以截图保存本页。
-      {% elif data.verdict == '无法判定' %}证据不够，老师会人工查看你的实验。你不需要做什么，想补充说明可以在下面写给老师。
-      {% else %}系统发现了 AI 代做的迹象，老师会结合实验结果复核。如果确实是你自己完成的，请在下面提交申诉。{% endif %}
+      {% if fb == '无法连接' %}这次连不上虚拟机，<b>不扣检测次数</b>。请检查：虚拟机已开机、已开启 SSH；填的是本地电脑的 10 网段 IP 和映射端口（参考实验四第 4 小任务）；账号密码正确，然后重新提交。
+      {% elif fb == '学生自主完成' %}各项检测均未发现 AI 参与，判定为你自主完成，不需要再做什么，可以截图保存本页。
+      {% elif fb == 'AI辅助完成' %}操作是你在终端里完成的，但系统发现命令来自 AI（成段复制粘贴、向 AI 求助等迹象），老师会结合实验结果复核。如果确实是你自己完成的，请在下面提交申诉。
+      {% elif fb == 'AI自动完成' %}系统发现命令不是在终端里输入的，而是由 AI 通过命令行接口直接下发到虚拟机执行的，老师会结合实验结果复核。如有异议请在下面提交申诉。
+      {% else %}证据不够，暂时无法归类，老师会人工查看你的实验。你不需要做什么，想补充说明可以在下面写给老师。{% endif %}
     </span>
+  </div>
+
+  <div class="notice">
+    <span class="notice-ico">{{ icon('target') }}</span>
+    <span class="notice-tag">检测次数</span>
+    <span class="notice-text">每人共 <b>{{ attempts.limit }}</b> 次检测机会，已用 <b>{{ attempts.used }}</b> 次，还剩 <b>{{ attempts.remaining }}</b> 次（连接虚拟机失败不计次数）。{% if not is_latest %}这不是你最新的一次提交。{% endif %}</span>
   </div>
 
   {% if data.dimensions %}
@@ -124,7 +133,7 @@
     </div>
   </details>
 
-  {% if data.verdict != '无法链接虚拟机' %}
+  {% if fb != '无法连接' %}
   <section class="panel appeal-card" id="appeal">
     {% if appeal %}
     <div class="panel-head">

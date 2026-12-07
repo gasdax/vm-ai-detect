@@ -3,14 +3,13 @@
 {% block title %}检测总览 · 实验 AI 代做检测系统{% endblock %}
 {% block crumb %}<span>老师</span><span class="sep">›</span><b>检测总览</b>{% endblock %}
 {% block content %}
-{% set finished = stats.ai + stats.human + stats.unknown + stats.noconn %}
-{% set pct = ((finished / stats.total * 100) | round | int) if stats.total else 0 %}
+{% set pct = ((stats.finished / stats.students * 100) | round | int) if stats.students else 0 %}
 <section class="banner">
   <div>
     <div class="banner-kicker">老师您好 · 系统运维课程实验检测</div>
-    <h1>共 {{ stats.total }} 份提交，{{ stats.ai }} 份判定为 AI 生成</h1>
-    {% if stats.ai %}<p style="margin-bottom:6px">其中 <b>{{ stats.agent }}</b> 份是 AI 全程直接操作虚拟机，<b>{{ stats.partial }}</b> 份部分/疑似由 AI 直接操作，<b>{{ stats.paste }}</b> 份是 AI 给命令、学生复制执行。</p>{% endif %}
-    <p>每完成一份检测，结果会同步写入 <span class="mono">output/检测结果汇总.csv</span>。「无法判定」和有申诉的提交建议优先人工查看。</p>
+    <h1>共 {{ stats.students }} 名学生（{{ stats.total }} 次提交），{{ stats.auto + stats.assist }} 名有 AI 参与</h1>
+    <p style="margin-bottom:6px">按每名学生<b>最新一次</b>提交统计：<b>{{ stats.auto }}</b> 名 AI自动完成{% if stats.partial %}（其中 {{ stats.partial }} 名只是部分操作由 AI 下发）{% endif %}，<b>{{ stats.assist }}</b> 名 AI辅助完成，<b>{{ stats.self }}</b> 名学生自主完成。</p>
+    <p>每名学生默认 {{ default_attempts }} 次检测机会（连接失败不计），可在「系统设置」修改，或在学生详情页单独调整。结果同步写入 <span class="mono">output/检测结果汇总.csv</span>。</p>
     <div class="banner-actions">
       <a class="bbtn solid" href="{{ url_for('admin_export_zip') }}">{{ icon('download') }}导出全部学生报告（压缩包）</a>
       <a class="bbtn" href="{{ url_for('admin_export') }}">只导出汇总 Excel</a>
@@ -19,15 +18,23 @@
       </form>
     </div>
   </div>
-  {{ ring(pct, pct, '%', '已完成检测') }}
+  {{ ring(pct, pct, '%', '学生已出结果') }}
 </section>
 
-{% if stats.agent or stats.partial %}
+{% if stats.auto %}
 <div class="notice notice-danger">
   <span class="notice-ico">{{ icon('alert') }}</span>
   <span class="notice-tag">重点关注</span>
-  <span class="notice-text">{% if stats.agent %}有 <b>{{ stats.agent }}</b> 名学生<b>全程由 AI 直接操作虚拟机、自己没动手</b>{% endif %}{% if stats.agent and stats.partial %}；{% endif %}{% if stats.partial %}<b>{{ stats.partial }}</b> 名学生有部分或疑似由 AI 直接操作{% endif %}，建议优先查看</span>
+  <span class="notice-text">有 <b>{{ stats.auto }}</b> 名学生<b>AI自动完成</b>：命令不是在终端输入，而是 AI 通过命令行接口直接下发到虚拟机，建议优先查看</span>
   <a class="notice-link" href="#" id="showAgent">只看这些学生 ›</a>
+</div>
+{% endif %}
+{% if stats.review %}
+<div class="notice">
+  <span class="notice-ico">{{ icon('help') }}</span>
+  <span class="notice-tag">待复核</span>
+  <span class="notice-text">有 {{ stats.review }} 名学生证据不足、暂时无法归类{% if stats.suspect %}（含 {{ stats.suspect }} 名疑似 AI 直接操作）{% endif %}，需要您人工判断</span>
+  <a class="notice-link" href="#" id="showReview">只看这些学生 ›</a>
 </div>
 {% endif %}
 
@@ -41,12 +48,12 @@
 {% endif %}
 
 <div class="tiles six">
-  <div class="tile"><span class="tile-ico">{{ icon('users') }}</span><div class="tile-label">全部提交</div><div class="tile-value">{{ stats.total }}</div></div>
-  <div class="tile"><span class="tile-ico red">{{ icon('alert') }}</span><div class="tile-label">是AI生成</div><div class="tile-value" style="color:var(--ai)">{{ stats.ai }}</div></div>
-  <div class="tile"><span class="tile-ico green">{{ icon('check') }}</span><div class="tile-label">不是AI生成</div><div class="tile-value" style="color:var(--human)">{{ stats.human }}</div></div>
-  <div class="tile"><span class="tile-ico amber">{{ icon('help') }}</span><div class="tile-label">无法判定</div><div class="tile-value" style="color:var(--unknown)">{{ stats.unknown }}</div></div>
-  <div class="tile"><span class="tile-ico gray">{{ icon('unplug') }}</span><div class="tile-label">无法链接虚拟机</div><div class="tile-value" style="color:var(--noconn)">{{ stats.noconn }}</div></div>
-  <div class="tile"><span class="tile-ico orange">{{ icon('chat') }}</span><div class="tile-label">待处理申诉</div><div class="tile-value" style="color:var(--accent)">{{ stats.appeals }}</div></div>
+  <div class="tile"><span class="tile-ico gray">{{ icon('unplug') }}</span><div class="tile-label">无法连接</div><div class="tile-value" style="color:var(--noconn)">{{ stats.noconn }}</div></div>
+  <div class="tile"><span class="tile-ico amber">{{ icon('chat') }}</span><div class="tile-label">AI辅助完成</div><div class="tile-value" style="color:var(--ai)">{{ stats.assist }}</div></div>
+  <div class="tile"><span class="tile-ico green">{{ icon('check') }}</span><div class="tile-label">学生自主完成</div><div class="tile-value" style="color:var(--human)">{{ stats.self }}</div></div>
+  <div class="tile"><span class="tile-ico red">{{ icon('alert') }}</span><div class="tile-label">AI自动完成</div><div class="tile-value" style="color:var(--ai)">{{ stats.auto }}</div></div>
+  <div class="tile"><span class="tile-ico">{{ icon('help') }}</span><div class="tile-label">待老师复核</div><div class="tile-value" style="color:var(--unknown)">{{ stats.review }}</div></div>
+  <div class="tile"><span class="tile-ico orange">{{ icon('bell') }}</span><div class="tile-label">待处理申诉</div><div class="tile-value" style="color:var(--accent)">{{ stats.appeals }}</div></div>
 </div>
 
 <section class="panel">
@@ -54,15 +61,15 @@
     <div><h2>学生提交记录</h2><p>点「详情」查看判定依据、下载实验结果、处理申诉</p></div>
     <div class="toolbar">
       <select id="verdictFilter" style="width:auto">
-        <option value="">全部结论</option>
-        <option>是AI生成</option>
-        <option>不是AI生成</option>
-        <option>无法判定</option>
-        <option>无法链接虚拟机</option>
-        <option value="__agent">AI 直接操作（含疑似）</option>
-        <option value="__paste">AI 给命令·学生执行</option>
+        <option value="">全部反馈状态</option>
+        <option>无法连接</option>
+        <option>AI辅助完成</option>
+        <option>学生自主完成</option>
+        <option>AI自动完成</option>
+        <option>待老师复核</option>
         <option value="__appeal">待复核申诉</option>
       </select>
+      <label class="check-line" style="margin:0;white-space:nowrap"><input type="checkbox" id="latestOnly" checked><span>每人只看最新一次</span></label>
       <input class="search" id="searchBox" type="search" placeholder="搜索学号 / 姓名 / IP" style="width:220px">
     </div>
   </div>
@@ -82,22 +89,25 @@
       <thead>
         <tr>
           <th class="ck"><input type="checkbox" id="checkAll" title="全选当前列表"></th>
-          <th>学号</th><th>姓名</th><th>判定结论</th><th>置信度</th>
+          <th>学号</th><th>姓名</th><th>反馈状态</th><th>检测次数</th><th>置信度</th>
           <th>判定理由</th><th>申诉</th><th>提交时间</th><th></th>
         </tr>
       </thead>
       <tbody>
         {% for r in rows %}
-        <tr data-search="{{ r.student_no }} {{ r.student_name }} {{ r.host_ip }}" data-verdict="{{ r.ai_level or '' }}" data-appeal="{{ r.appeal_status or '' }}" data-mode="{{ r.ai_mode or '' }}">
+        {% set fb = feedback_of(r) %}
+        {% set limit = quotas.get(r.student_no, default_attempts) %}
+        <tr data-search="{{ r.student_no }} {{ r.student_name }} {{ r.host_ip }}" data-feedback="{{ fb }}" data-appeal="{{ r.appeal_status or '' }}" data-latest="{{ '1' if r.id in latest_ids else '' }}">
           <td class="ck"><input type="checkbox" name="ids" value="{{ r.id }}" class="row-ck"></td>
           <td class="mono">{{ r.student_no }}</td>
           <td>{{ r.student_name }}</td>
           <td>
             {% if r.status in ('queued', 'running') %}<span class="status status-running">检测中</span>
             {% elif r.status == 'failed' %}<span class="status status-failed">系统异常</span>
-            {% elif r.ai_level %}<span class="badge {{ verdict_class(r.ai_level) }}">{{ r.ai_level }}</span>{{ mode_tag(r.ai_mode) }}
+            {% elif fb %}<span class="badge {{ feedback_class(fb) }}">{{ fb }}</span>{% if r.ai_mode in ('部分 AI 直接操作', '疑似 AI 直接操作') %}{{ mode_tag(r.ai_mode) }}{% endif %}
             {% else %}<span class="muted">—</span>{% endif %}
           </td>
+          <td class="muted" style="white-space:nowrap">{% if r.id in nth %}第 {{ nth[r.id] }}/{{ limit }} 次{% else %}不计次数{% endif %}</td>
           <td>{{ (r.ai_score ~ '%') if r.ai_score is not none else '—' }}</td>
           <td class="reason" title="{{ r.verdict_reason or '' }}">{{ r.verdict_reason or '—' }}</td>
           <td>
@@ -109,7 +119,7 @@
           <td><a class="link" href="{{ url_for('admin_submission', sid=r.id) }}">详情 →</a></td>
         </tr>
         {% else %}
-        <tr><td colspan="9" class="empty">还没有学生提交。可以点上方「生成演示数据」先看看效果。</td></tr>
+        <tr><td colspan="10" class="empty">还没有学生提交。可以点上方「生成演示数据」先看看效果。</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -121,21 +131,21 @@
 <script>
   const searchBox = document.getElementById('searchBox');
   const verdictFilter = document.getElementById('verdictFilter');
+  const latestOnly = document.getElementById('latestOnly');
   function applyFilter() {
     const kw = searchBox.value.trim().toLowerCase();
     const v = verdictFilter.value;
     document.querySelectorAll('#resultTable tbody tr[data-search]').forEach(tr => {
       const okKw = !kw || (tr.dataset.search || '').toLowerCase().includes(kw);
-      const m = tr.dataset.mode || '';
-      const okV = !v || (v === '__appeal' ? tr.dataset.appeal === 'pending'
-        : v === '__agent' ? m.includes('直接操作')
-        : v === '__paste' ? m === 'AI 给命令·学生执行'
-        : tr.dataset.verdict === v);
-      tr.style.display = okKw && okV ? '' : 'none';
+      const okV = !v || (v === '__appeal' ? tr.dataset.appeal === 'pending' : tr.dataset.feedback === v);
+      const okL = !latestOnly.checked || tr.dataset.latest === '1';
+      tr.style.display = okKw && okV && okL ? '' : 'none';
     });
   }
   searchBox.addEventListener('input', applyFilter);
   verdictFilter.addEventListener('change', applyFilter);
+  latestOnly.addEventListener('change', () => { applyFilter(); refreshSel(); });
+  applyFilter();
 
   // 勾选导出
   const checkAll = document.getElementById('checkAll');
@@ -157,7 +167,9 @@
   searchBox.addEventListener('input', refreshSel);
   verdictFilter.addEventListener('change', refreshSel);
   const sg = document.getElementById('showAgent');
-  if (sg) sg.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = '__agent'; applyFilter(); refreshSel(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
+  if (sg) sg.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = 'AI自动完成'; latestOnly.checked = true; applyFilter(); refreshSel(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
+  const sr = document.getElementById('showReview');
+  if (sr) sr.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = '待老师复核'; latestOnly.checked = true; applyFilter(); refreshSel(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
   const sa = document.getElementById('showAppeals');
   if (sa) sa.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = '__appeal'; applyFilter(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
 </script>

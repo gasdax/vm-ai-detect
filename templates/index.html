@@ -148,10 +148,10 @@
     <div class="form-foot">
       <label class="check-line">
         <input type="checkbox" required>
-        <span>我确认信息真实。我知道提交后不能修改，如有异议可以申诉。</span>
+        <span>我确认信息真实。我知道每人共 {{ max_attempts }} 次检测机会，每提交一次算一次（连接虚拟机失败不算），如有异议可以申诉。</span>
       </label>
       <button type="submit" class="btn btn-primary btn-wide" id="submitBtn">提交检测</button>
-      <p class="submit-hint">大约 1 分钟出结果，最长不超过 3 分钟</p>
+      <p class="submit-hint">大约 1 分钟出结果，最长不超过 3 分钟 · 每人共 {{ max_attempts }} 次检测机会，连接失败不计次数</p>
     </div>
   </form>
 </section>
@@ -165,9 +165,9 @@
   </div>
   <div class="tile">
     <span class="tile-ico orange">{{ icon('shield') }}</span>
-    <div class="tile-label">可能的结论</div>
-    <div class="tile-value">4 <small>种</small></div>
-    <div class="tile-sub">是AI · 不是AI · 无法判定 · 连不上</div>
+    <div class="tile-label">反馈状态</div>
+    <div class="tile-value">4 <small>类</small></div>
+    <div class="tile-sub">无法连接 · AI辅助完成 · 学生自主完成 · AI自动完成</div>
   </div>
   <div class="tile">
     <span class="tile-ico green">{{ icon('chat') }}</span>
@@ -188,10 +188,11 @@
       <li><span class="rule-key">D5</span><span><b>AI 直接操作虚拟机</b>命令不是在终端里敲的（sudo 记录没有终端号），而是 AI 代理（Claude Code、Codex、Cursor 等）远程直接执行的</span></li>
     </ul>
     <ul class="legend">
-      <li><span class="badge badge-heavy">是AI生成</span><br>D5 命中、D4 有直接证据，或命中 2 条及以上</li>
-      <li><span class="badge badge-human">不是AI生成</span><br>没有命中任何一条，且记录足够</li>
-      <li><span class="badge badge-light">无法判定</span><br>记录太少、只命中 1 条，交给老师看</li>
-      <li><span class="badge badge-noconn">无法链接虚拟机</span><br>连不上虚拟机，检查后可以重新提交</li>
+      <li><span class="badge badge-noconn">无法连接</span><br>连不上虚拟机，不扣检测次数，检查后可以重新提交</li>
+      <li><span class="badge badge-heavy">AI辅助完成</span><br>你在终端里手动操作，但命令是 AI 给的（D1~D4 有直接证据或命中 2 条及以上）</li>
+      <li><span class="badge badge-human">学生自主完成</span><br>各项检测均未发现 AI 参与，且记录足够</li>
+      <li><span class="badge badge-agent">AI自动完成</span><br>命令不是从终端输入，而是 AI 通过命令行接口直接下发（D5 命中）</li>
+      <li><span class="badge badge-light">待老师复核</span><br>记录太少、只命中 1 条等证据不足的情况，交给老师人工看</li>
     </ul>
   </div>
 </details>

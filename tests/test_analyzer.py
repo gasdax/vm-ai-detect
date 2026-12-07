@@ -100,6 +100,23 @@ def test_unclosed_quote_does_not_swallow_history():
     assert [c.text for c in p.commands] == ["echo \"hello", "ls", "pwd", "whoami"]
 
 
+def test_feedback_status():
+    fb = analyzer.feedback_status
+    assert fb(analyzer.VERDICT_NOCONN, "") == analyzer.FB_NOCONN
+    assert fb(analyzer.VERDICT_AI, analyzer.MODE_AGENT) == analyzer.FB_AUTO
+    assert fb(analyzer.VERDICT_AI, analyzer.MODE_PARTIAL) == analyzer.FB_AUTO
+    assert fb(analyzer.VERDICT_AI, analyzer.MODE_PASTE) == analyzer.FB_ASSIST
+    assert fb(analyzer.VERDICT_AI, analyzer.MODE_SUSPECT) == analyzer.FB_ASSIST
+    assert fb(analyzer.VERDICT_HUMAN, analyzer.MODE_NONE) == analyzer.FB_SELF
+    assert fb(analyzer.VERDICT_HUMAN, analyzer.MODE_SUSPECT) == analyzer.FB_REVIEW
+    assert fb(analyzer.VERDICT_UNKNOWN, analyzer.MODE_NONE) == analyzer.FB_REVIEW
+    # 示例日志归类
+    expect = {"ai_agent": analyzer.FB_AUTO, "ai_heavy": analyzer.FB_ASSIST, "human": analyzer.FB_SELF}
+    for name, want in expect.items():
+        r = _run(SAMPLES / (name + ".log"), vm_checked=(name == "ai_agent"))
+        assert fb(r["verdict"], r["ai_mode"]) == want, (name, r["verdict"], r["ai_mode"])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

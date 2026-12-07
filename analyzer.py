@@ -69,6 +69,27 @@ MODE_SUSPECT = "疑似 AI 直接操作"
 MODE_NONE = "未发现"
 VERDICTS = (VERDICT_AI, VERDICT_HUMAN, VERDICT_UNKNOWN, VERDICT_NOCONN)
 
+# 反馈状态：给学生和老师看的最终归类（由判定结论 + AI 参与方式推出，不单独存库）
+FB_NOCONN = "无法连接"
+FB_ASSIST = "AI辅助完成"      # 学生自己在终端里操作，但命令是 AI 给的
+FB_SELF = "学生自主完成"      # 各项检测均未发现 AI 参与
+FB_AUTO = "AI自动完成"        # 命令不是从终端输入，而是 AI 通过命令行接口直接下发（D5）
+FB_REVIEW = "待老师复核"      # 证据不足（样本太少/只命中 1 条/规则与大模型冲突/疑似未定性），暂不能归入上面 4 类
+FEEDBACKS = (FB_NOCONN, FB_ASSIST, FB_SELF, FB_AUTO, FB_REVIEW)
+
+
+def feedback_status(verdict: str | None, ai_mode: str | None) -> str:
+    """把判定结论 + AI 参与方式归为反馈状态。"""
+    if verdict == VERDICT_NOCONN:
+        return FB_NOCONN
+    if ai_mode in (MODE_AGENT, MODE_PARTIAL):
+        return FB_AUTO
+    if verdict == VERDICT_AI:
+        return FB_ASSIST
+    if verdict == VERDICT_HUMAN and ai_mode != MODE_SUSPECT:
+        return FB_SELF
+    return FB_REVIEW
+
 MIN_COMMANDS = 5
 
 TS_LINE = re.compile(

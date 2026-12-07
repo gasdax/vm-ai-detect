@@ -4,13 +4,15 @@
 {% block crumb %}<span>老师</span><span class="sep">›</span><a href="{{ url_for('admin_dashboard') }}">检测总览</a><span class="sep">›</span><b>{{ sub.student_name }}</b>{% endblock %}
 {% block content %}
 {% if sub.status == 'done' %}
-<section class="banner {{ verdict_tone(sub.ai_level) }}">
+{% set fb = feedback_of(sub) %}
+<section class="banner {{ feedback_tone(fb) }}">
   <div>
-    <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 提交 #{{ sub.id }}</div>
-    <h1>{{ sub.ai_level }}</h1>
-    {% if sub.ai_mode and sub.ai_mode != '未发现' %}<div>{{ mode_tag(sub.ai_mode) | replace('mode-tag', 'mode-tag mode-big') }}</div>{% endif %}
+    <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 提交 #{{ sub.id }}{% if sub.id in nth %} · 第 {{ nth[sub.id] }} 次检测{% endif %}</div>
+    <h1>{{ fb }}</h1>
+    {% if sub.ai_mode in ('部分 AI 直接操作', '疑似 AI 直接操作') %}<div>{{ mode_tag(sub.ai_mode) | replace('mode-tag', 'mode-tag mode-big') }}</div>{% endif %}
     <p>{{ sub.verdict_reason or '—' }}</p>
     <div class="banner-meta">
+      <span>规则结论 <b>{{ sub.ai_level }}</b>{% if sub.ai_mode %} · AI 参与方式 <b>{{ sub.ai_mode }}</b>{% endif %}</span>
       <span>分析方式 <b>{{ '大模型 + 规则引擎' if sub.analysis_mode == 'llm' else '规则引擎' }}{% if sub.llm_model %}（{{ sub.llm_model }}）{% endif %}</b></span>
       <span>用时 <b>{{ sub.duration_seconds or '—' }} 秒</b></span>
       <span>完成于 <b>{{ sub.finished_at or '—' }}</b></span>
@@ -122,6 +124,35 @@
         <div><dt>提交时间</dt><dd>{{ sub.created_at }}</dd></div>
       </dl>
     </section>
+
+    <section class="panel">
+      <div class="panel-head"><div><h2>检测次数</h2><p>提交一次算一次，连接失败、系统异常不算</p></div><span class="panel-ico">{{ icon('target') }}</span></div>
+      <p style="margin:0 0 12px">已用 <b>{{ attempts.used }}</b> / {{ attempts.limit }} 次，还剩 <b>{{ attempts.remaining }}</b> 次
+        <span class="muted small">（{{ '单独设置' if attempts.custom else '使用默认值 %d 次' % default_attempts }}）</span></p>
+      <form method="post" action="{{ url_for('admin_student_attempts') }}" class="form" style="gap:8px">
+        <input type="hidden" name="student_no" value="{{ sub.student_no }}">
+        <input type="hidden" name="back" value="{{ url_for('admin_submission', sid=sub.id) }}">
+        <label>该学生的检测次数（留空 = 用默认值）
+          <input type="number" name="max_attempts" min="1" max="99" value="{{ attempts.limit if attempts.custom else '' }}" placeholder="{{ default_attempts }}">
+        </label>
+        <div><button class="btn btn-primary" type="submit">保存</button></div>
+      </form>
+    </section>
+
+    {% if history|length > 1 %}
+    <section class="panel">
+      <div class="panel-head"><div><h2>该学生的全部提交</h2></div></div>
+      <ul class="evidence">
+        {% for h in history|reverse %}
+        {% set hfb = feedback_of(h) %}
+        <li>{% if h.id == sub.id %}<b>当前</b> · {% endif %}<a class="link" href="{{ url_for('admin_submission', sid=h.id) }}">#{{ h.id }}</a>
+          {{ h.created_at[5:16] }} ·
+          {% if h.status in ('queued', 'running') %}检测中{% elif h.status == 'failed' %}系统异常{% else %}<span class="badge {{ feedback_class(hfb) }}">{{ hfb }}</span>{% endif %}
+          · <span class="muted">{% if h.id in nth %}第 {{ nth[h.id] }} 次{% else %}不计次数{% endif %}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
   </aside>
 </div>
 {% endblock %}

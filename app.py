@@ -74,7 +74,41 @@ app.jinja_env.globals["verdict_tone"] = lambda v: {
     "是AI生成": "v-ai", "不是AI生成": "v-human",
     "无法判定": "v-unknown", "无法链接虚拟机": "v-noconn",
 }.get(v or "", "v-noconn")
+
+def feedback_of(row) -> str:
+    """提交的反馈状态；未完成的返回空字符串。"""
+    if row["status"] != "done":
+        return ""
+    return analyzer.feedback_status(row["ai_level"], row["ai_mode"])
+
+
+app.jinja_env.globals["feedback_of"] = feedback_of
+app.jinja_env.globals["feedback_class"] = lambda f: {
+    analyzer.FB_AUTO: "badge-agent", analyzer.FB_ASSIST: "badge-heavy",
+    analyzer.FB_SELF: "badge-human", analyzer.FB_REVIEW: "badge-light",
+    analyzer.FB_NOCONN: "badge-noconn",
+}.get(f or "", "badge-noconn")
+app.jinja_env.globals["feedback_tone"] = lambda f: {
+    analyzer.FB_AUTO: "v-ai", analyzer.FB_ASSIST: "v-ai", analyzer.FB_SELF: "v-human",
+    analyzer.FB_REVIEW: "v-unknown", analyzer.FB_NOCONN: "v-noconn",
+}.get(f or "", "v-noconn")
 executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="analysis")
+
+
+def is_counted(row) -> bool:
+    """这条提交是否计入检测次数（连接虚拟机失败、系统异常不算）。"""
+    return row["status"] in ("queued", "running", "done") and (row["ai_level"] or "") != analyzer.VERDICT_NOCONN
+
+
+def attempt_numbers(rows) -> dict[int, int]:
+    """每条计入次数的提交是该学生的第几次检测：{submission_id: n}。"""
+    seen: dict[str, int] = {}
+    result = {}
+    for r in sorted(rows, key=lambda x: x["id"]):
+        if is_counted(r):
+            seen[r["student_no"]] = seen.get(r["student_no"], 0) + 1
+            result[r["id"]] = seen[r["student_no"]]
+    return result
 
 
 # ---------------- 通用工具 ----------------
@@ -129,21 +163,32 @@ OUTPUT_CSV = OUTPUT_DIR / "检测结果汇总.csv"
 _csv_lock = threading.Lock()
 
 
+CSV_HEADER = ["完成时间", "学号", "姓名", "虚拟机", "反馈状态", "判定结果", "AI参与方式", "置信度",
+              "判定理由", "实验结果文件", "详细依据"]
+# 旧版 CSV 缺的列：(列名, 插在哪一列之前)，补空值保持新旧行对齐
+CSV_ADDED_COLS = [("AI参与方式", "置信度"), ("反馈状态", "判定结果")]
+
+
 def _migrate_csv() -> None:
-    """旧版汇总 CSV 没有「AI参与方式」列：在「判定结果」后补一列空值，保持新旧行对齐。"""
     if not OUTPUT_CSV.exists():
         return
     with open(OUTPUT_CSV, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.reader(f))
-    if not rows or "AI参与方式" in rows[0] or "判定结果" not in rows[0]:
+    if not rows:
         return
-    pos = rows[0].index("判定结果") + 1
-    rows[0].insert(pos, "AI参与方式")
-    for r in rows[1:]:
-        if len(r) >= pos:
-            r.insert(pos, "")
-    with open(OUTPUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-        csv.writer(f).writerows(rows)
+    changed = False
+    for col, before in CSV_ADDED_COLS:
+        if col in rows[0] or before not in rows[0]:
+            continue
+        pos = rows[0].index(before)
+        rows[0].insert(pos, col)
+        for r in rows[1:]:
+            if len(r) >= pos:
+                r.insert(pos, "")
+        changed = True
+    if changed:
+        with open(OUTPUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
+            csv.writer(f).writerows(rows)
 
 
 def output_result(submission_id: int) -> None:
@@ -154,7 +199,8 @@ def output_result(submission_id: int) -> None:
     evidence = json.loads(row["evidence"]) if row["evidence"] else []
     line = [
         row["finished_at"] or now_str(), row["student_no"], row["student_name"],
-        "%s:%s" % (row["host_ip"], row["ssh_port"]), row["ai_level"] or "", row["ai_mode"] or "",
+        "%s:%s" % (row["host_ip"], row["ssh_port"]), feedback_of(row),
+        row["ai_level"] or "", row["ai_mode"] or "",
         row["ai_score"] if row["ai_score"] is not None else "",
         row["verdict_reason"] or "", row["result_file_name"] or "",
         " | ".join(evidence) if row["ai_level"] != analyzer.VERDICT_NOCONN else (row["log_error"] or ""),
@@ -165,9 +211,9 @@ def output_result(submission_id: int) -> None:
         with open(OUTPUT_CSV, "a", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
             if new:
-                w.writerow(["完成时间", "学号", "姓名", "虚拟机", "判定结果", "AI参与方式", "置信度", "判定理由", "实验结果文件", "详细依据"])
+                w.writerow(CSV_HEADER)
             w.writerow(line)
-    print("[检测完成] %s %s → %s（%s）" % (row["student_no"], row["student_name"], row["ai_level"], row["verdict_reason"] or ""), flush=True)
+    print("[检测完成] %s %s → %s（%s）" % (row["student_no"], row["student_name"], feedback_of(row), row["verdict_reason"] or ""), flush=True)
 
 
 def _save_verdict(conn, submission_id, started, *, verdict, confidence=None, reason="",
@@ -382,7 +428,7 @@ def rejudge(submission_id: int) -> None:
 
 @app.route("/")
 def index():
-    return render_template("index.html", samples=SAMPLE_LOGS)
+    return render_template("index.html", samples=SAMPLE_LOGS, max_attempts=db.get_default_attempts())
 
 
 @app.route("/submit", methods=["POST"])
@@ -456,15 +502,17 @@ def submit():
             flash(err, "error")
         return redirect(url_for("index"))
 
-    # 同一学号已有进行中/已完成的提交时，不允许重复提交（失败或无法链接虚拟机可重新提交）
+    # 检测次数：提交了检测算一次；连接虚拟机失败、系统异常不算。上一次还在检测中时不能再提交。
     with db.closing(db.connect()) as conn:
-        exists = conn.execute(
-            "SELECT id FROM submissions WHERE student_no=? AND status IN ('queued','running','done') "
-            "AND COALESCE(ai_level,'') != ?",
-            (student_no, analyzer.VERDICT_NOCONN),
-        ).fetchone()
-        if exists:
-            flash("该学号已经提交过，不能修改或重新提交；如有异议请在结果页提交申诉。", "error")
+        conn.execute("BEGIN IMMEDIATE")   # 加写锁，防止同一学生连点两次同时通过次数检查
+        info = db.attempt_info(conn, student_no)
+        if info["running"]:
+            conn.rollback()
+            flash("你上一次的检测还在进行中，请等它完成后再提交。", "error")
+            return redirect(url_for("index"))
+        if info["remaining"] <= 0:
+            conn.rollback()
+            flash("你的 %d 次检测机会已经用完，不能再提交；如有异议请在结果页提交申诉，或联系老师。" % info["limit"], "error")
             return redirect(url_for("index"))
 
         token = secrets.token_urlsafe(18)
@@ -503,6 +551,7 @@ def _result_payload(row) -> dict:
     elapsed = elapse_seconds(row["created_at"])
     return {
         "status": row["status"],
+        "feedback": feedback_of(row),
         "stage": row["stage"] or "connect",
         "elapsed": round(elapsed, 1),
         "remaining": max(0, TIME_LIMIT_SECONDS - int(elapsed)),
@@ -525,12 +574,23 @@ def result(token):
     if not row:
         abort(404)
     appeal = get_appeal(row["id"])
+    with db.closing(db.connect()) as conn:
+        attempts = db.attempt_info(conn, row["student_no"])
+        nth = conn.execute(
+            "SELECT COUNT(*) FROM submissions WHERE student_no=? AND id<=? AND " + db.COUNTED_SQL,
+            (row["student_no"], row["id"], analyzer.VERDICT_NOCONN),
+        ).fetchone()[0] if is_counted(row) else None
+        latest = conn.execute("SELECT MAX(id) FROM submissions WHERE student_no=?",
+                              (row["student_no"],)).fetchone()[0]
     return render_template(
         "result.html",
         sub=row,
         appeal=appeal,
         data=_result_payload(row),
         limit=TIME_LIMIT_SECONDS,
+        attempts=attempts,
+        nth=nth,
+        is_latest=(latest == row["id"]),
     )
 
 
@@ -605,24 +665,33 @@ def admin_dashboard():
                FROM submissions s LEFT JOIN appeals a ON a.submission_id=s.id
                ORDER BY s.id DESC"""
         ).fetchall()
-    stats = {"total": len(rows), "ai": 0, "human": 0, "unknown": 0, "noconn": 0, "appeals": 0,
-             "agent": 0, "partial": 0, "paste": 0}
+    # 统计按学生算：每个学生只看最新一次提交
+    latest: dict[str, int] = {}
+    for r in rows:
+        latest[r["student_no"]] = max(latest.get(r["student_no"], 0), r["id"])
+    latest_ids = set(latest.values())
+    stats = {"total": len(rows), "students": len(latest), "finished": 0, "appeals": 0,
+             "auto": 0, "assist": 0, "self": 0, "review": 0, "noconn": 0, "partial": 0, "suspect": 0}
     key = {
-        analyzer.VERDICT_AI: "ai", analyzer.VERDICT_HUMAN: "human",
-        analyzer.VERDICT_UNKNOWN: "unknown", analyzer.VERDICT_NOCONN: "noconn",
+        analyzer.FB_AUTO: "auto", analyzer.FB_ASSIST: "assist", analyzer.FB_SELF: "self",
+        analyzer.FB_REVIEW: "review", analyzer.FB_NOCONN: "noconn",
     }
     for r in rows:
-        if r["status"] == "done" and r["ai_level"] in key:
-            stats[key[r["ai_level"]]] += 1
-            if r["ai_mode"] == analyzer.MODE_AGENT:
-                stats["agent"] += 1
-            elif r["ai_mode"] in (analyzer.MODE_PARTIAL, analyzer.MODE_SUSPECT):
+        if r["id"] in latest_ids and r["status"] == "done":
+            stats["finished"] += 1
+            stats[key[feedback_of(r)]] += 1
+            if r["ai_mode"] == analyzer.MODE_PARTIAL:
                 stats["partial"] += 1
-            elif r["ai_mode"] == analyzer.MODE_PASTE:
-                stats["paste"] += 1
+            elif r["ai_mode"] == analyzer.MODE_SUSPECT:
+                stats["suspect"] += 1
         if r["appeal_status"] == "pending":
             stats["appeals"] += 1
-    return render_template("admin_dashboard.html", rows=rows, stats=stats)
+    with db.closing(db.connect()) as conn:
+        quotas = {q["student_no"]: q["max_attempts"]
+                  for q in conn.execute("SELECT student_no, max_attempts FROM student_quota")}
+    return render_template("admin_dashboard.html", rows=rows, stats=stats, latest_ids=latest_ids,
+                           nth=attempt_numbers(rows), quotas=quotas,
+                           default_attempts=db.get_default_attempts())
 
 
 @app.route("/admin/submission/<int:sid>")
@@ -635,6 +704,11 @@ def admin_submission(sid):
     dimensions = json.loads(row["dimensions"]) if row["dimensions"] else []
     evidence = json.loads(row["evidence"]) if row["evidence"] else []
     metrics = json.loads(row["metrics"]) if row["metrics"] else {}
+    with db.closing(db.connect()) as conn:
+        attempts = db.attempt_info(conn, row["student_no"])
+        history = conn.execute(
+            "SELECT * FROM submissions WHERE student_no=? ORDER BY id", (row["student_no"],)
+        ).fetchall()
     return render_template(
         "admin_detail.html",
         sub=row,
@@ -642,7 +716,39 @@ def admin_submission(sid):
         dimensions=dimensions,
         evidence=evidence,
         metrics=metrics,
+        attempts=attempts,
+        history=history,
+        nth=attempt_numbers(history),
+        default_attempts=db.get_default_attempts(),
     )
+
+
+@app.route("/admin/student_attempts", methods=["POST"])
+@admin_required
+def admin_student_attempts():
+    """单独设置某个学生的检测次数；留空恢复默认。"""
+    student_no = (request.form.get("student_no") or "").strip()
+    text = (request.form.get("max_attempts") or "").strip()
+    back = request.form.get("back") or url_for("admin_dashboard")
+    if not back.startswith("/admin"):
+        back = url_for("admin_dashboard")
+    if not student_no:
+        flash("缺少学号。", "error")
+        return redirect(back)
+    if not text:
+        db.set_student_attempts(student_no, None)
+        flash("学号 %s 已恢复使用默认检测次数（%d 次）。" % (student_no, db.get_default_attempts()), "ok")
+        return redirect(back)
+    try:
+        value = int(text)
+        if not (1 <= value <= 99):
+            raise ValueError
+    except ValueError:
+        flash("检测次数必须是 1-99 的整数。", "error")
+        return redirect(back)
+    db.set_student_attempts(student_no, value)
+    flash("学号 %s 的检测次数已设为 %d 次。" % (student_no, value), "ok")
+    return redirect(back)
 
 
 @app.route("/admin/submission/<int:sid>/rejudge", methods=["POST"])
@@ -749,7 +855,7 @@ def render_report(row) -> str:
         "report.html",
         sub=row,
         appeal=appeal,
-        tone=app.jinja_env.globals["verdict_tone"](row["ai_level"]),
+        tone=app.jinja_env.globals["feedback_tone"](feedback_of(row)),
         dimensions=json.loads(row["dimensions"]) if row["dimensions"] else [],
         evidence=json.loads(row["evidence"]) if row["evidence"] else [],
         generated_at=now_str(),
@@ -812,9 +918,10 @@ def build_summary_xlsx(rows) -> bytes:
     ws = wb.active
     ws.title = "AI检测汇总"
     headers = [
-        "学号", "姓名", "虚拟机", "判定结果", "AI参与方式", "置信度", "判定理由", "详细依据",
-        "实验结果文件", "提交时间", "检测用时(秒)", "申诉状态", "老师最终评分",
+        "学号", "姓名", "第几次检测", "虚拟机", "反馈状态", "判定结果", "AI参与方式", "置信度", "判定理由",
+        "详细依据", "实验结果文件", "提交时间", "检测用时(秒)", "申诉状态", "老师最终评分",
     ]
+    nth = attempt_numbers(rows)
     ws.append(headers)
     thin = Side(style="thin", color="BFBFBF")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -825,8 +932,8 @@ def build_summary_xlsx(rows) -> bytes:
         cell.border = border
 
     fills = {
-        analyzer.VERDICT_AI: "F8CBAD", analyzer.VERDICT_HUMAN: "C6EFCE",
-        analyzer.VERDICT_UNKNOWN: "FFEB9C", analyzer.VERDICT_NOCONN: "D9D9D9",
+        analyzer.FB_ASSIST: "F8CBAD", analyzer.FB_SELF: "C6EFCE",
+        analyzer.FB_REVIEW: "FFEB9C", analyzer.FB_NOCONN: "D9D9D9",
     }
     for r in rows:
         if r["status"] == "done":
@@ -841,26 +948,25 @@ def build_summary_xlsx(rows) -> bytes:
         appeal_status = {"pending": "待复核", "reviewed": "已复核"}.get(
             r["appeal_status"], "无申诉"
         )
+        fb = feedback_of(r) or verdict
         ws.append([
-            r["student_no"], r["student_name"], "%s:%s" % (r["host_ip"], r["ssh_port"]),
+            r["student_no"], r["student_name"],
+            ("第 %d 次" % nth[r["id"]]) if r["id"] in nth else "不计次数",
+            "%s:%s" % (r["host_ip"], r["ssh_port"]), fb,
             verdict, (r["ai_mode"] or "-") if r["status"] == "done" else "-",
             r["ai_score"] if r["ai_score"] is not None else "-",
             r["verdict_reason"] or "", evidence, r["result_file_name"] or "",
             r["created_at"], r["duration_seconds"] or "-", appeal_status,
             r["teacher_score"] if r["teacher_score"] is not None else "-",
         ])
-        if verdict in fills:
-            ws.cell(row=ws.max_row, column=4).fill = PatternFill("solid", fgColor=fills[verdict])
-        if r["ai_mode"] == analyzer.MODE_AGENT:
-            c = ws.cell(row=ws.max_row, column=5)
+        c = ws.cell(row=ws.max_row, column=5)
+        if fb == analyzer.FB_AUTO:
             c.fill = PatternFill("solid", fgColor="C00000")
             c.font = Font(bold=True, color="FFFFFF")
-        elif r["ai_mode"] in (analyzer.MODE_PARTIAL, analyzer.MODE_SUSPECT):
-            c = ws.cell(row=ws.max_row, column=5)
-            c.fill = PatternFill("solid", fgColor="F8CBAD")
-            c.font = Font(bold=True, color="C00000")
+        elif fb in fills:
+            c.fill = PatternFill("solid", fgColor=fills[fb])
 
-    widths = [14, 10, 20, 14, 18, 8, 40, 80, 24, 20, 12, 10, 12]
+    widths = [14, 10, 10, 20, 14, 12, 18, 8, 40, 80, 24, 20, 12, 10, 12]
     for i, width in enumerate(widths):
         ws.column_dimensions[chr(65 + i)].width = width
     for row in ws.iter_rows(min_row=2):
@@ -896,12 +1002,32 @@ def admin_settings():
 
     settings = db.get_llm_settings()
     stored = db.get_settings()
+    with db.closing(db.connect()) as conn:
+        quotas = conn.execute("SELECT student_no, max_attempts FROM student_quota ORDER BY student_no").fetchall()
     return render_template(
         "admin_settings.html",
         settings=settings,
         has_key=bool(stored.get("llm_api_key")),
         prompt=llm_client.SYSTEM_PROMPT,
+        max_attempts=db.get_default_attempts(),
+        quotas=quotas,
     )
+
+
+@app.route("/admin/settings/attempts", methods=["POST"])
+@admin_required
+def admin_settings_attempts():
+    text = (request.form.get("max_attempts") or "").strip()
+    try:
+        value = int(text)
+        if not (1 <= value <= 99):
+            raise ValueError
+    except ValueError:
+        flash("默认检测次数必须是 1-99 的整数。", "error")
+        return redirect(url_for("admin_settings"))
+    db.set_settings({"max_attempts": value})
+    flash("每个学生的默认检测次数已改为 %d 次（单独设置过的学生不受影响）。" % value, "ok")
+    return redirect(url_for("admin_settings"))
 
 
 @app.route("/admin/settings/test", methods=["POST"])

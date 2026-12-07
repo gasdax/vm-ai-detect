@@ -235,6 +235,7 @@ input:focus, select:focus, textarea:focus {
 .badge-human  { background: var(--human-bg); color: var(--human); border-color: var(--human-line); }
 .badge-light  { background: var(--unknown-bg); color: var(--unknown); border-color: var(--unknown-line); }
 .badge-noconn { background: var(--noconn-bg); color: var(--noconn); border-color: var(--noconn-line); }
+.badge-agent  { background: var(--ai); color: #fff; border-color: var(--ai); }
 .status { font-size: 14px; font-weight: 500; padding: 2px 8px; border-radius: 4px; }
 .status-done { background: #f3f4f6; color: var(--ink-2); }
 .status-running { background: #eff6ff; color: #1d4ed8; }

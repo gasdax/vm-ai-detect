@@ -103,7 +103,15 @@ CREATE TABLE IF NOT EXISTS appeals (
     reviewed_at TEXT,
     FOREIGN KEY (submission_id) REFERENCES submissions(id)
 );
+
+-- 老师给个别学生单独设置的检测次数（没有记录的学生用全局默认值）
+CREATE TABLE IF NOT EXISTS student_quota (
+    student_no TEXT PRIMARY KEY,
+    max_attempts INTEGER NOT NULL
+);
 """
+
+DEFAULT_MAX_ATTEMPTS = 3
 
 DEFAULT_SETTINGS = {
     "llm_enabled": "1",
@@ -112,6 +120,7 @@ DEFAULT_SETTINGS = {
     "llm_model": "deepseek-chat",
     "llm_api_key": "",
     "admin_password_hash": generate_password_hash("admin123", method="pbkdf2:sha256"),
+    "max_attempts": str(DEFAULT_MAX_ATTEMPTS),   # 每个学生默认的检测次数
 }
 
 
@@ -152,6 +161,45 @@ def set_settings(items: dict) -> None:
                 "INSERT INTO settings(key, value) VALUES(?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (key, str(value)),
+            )
+        conn.commit()
+
+
+def get_default_attempts() -> int:
+    try:
+        return max(1, int(get_settings().get("max_attempts", DEFAULT_MAX_ATTEMPTS)))
+    except ValueError:
+        return DEFAULT_MAX_ATTEMPTS
+
+
+# 计入检测次数的提交：已提交检测（排队/检测中/已完成），但连接虚拟机失败的不算；系统异常（failed）也不算
+COUNTED_SQL = ("status IN ('queued','running','done') AND COALESCE(ai_level,'') != ?")
+NOCONN_VERDICT = "无法链接虚拟机"   # 与 analyzer.VERDICT_NOCONN 一致
+
+
+def attempt_info(conn, student_no: str) -> dict:
+    """学生的检测次数：limit 上限、used 已用、remaining 剩余、custom 是否单独设置过、running 是否有进行中的检测。"""
+    row = conn.execute("SELECT max_attempts FROM student_quota WHERE student_no=?", (student_no,)).fetchone()
+    custom = row is not None
+    limit = row["max_attempts"] if custom else get_default_attempts()
+    used = conn.execute("SELECT COUNT(*) FROM submissions WHERE student_no=? AND " + COUNTED_SQL,
+                        (student_no, NOCONN_VERDICT)).fetchone()[0]
+    running = conn.execute("SELECT COUNT(*) FROM submissions WHERE student_no=? AND status IN ('queued','running')",
+                           (student_no,)).fetchone()[0]
+    return {"limit": limit, "used": used, "remaining": max(0, limit - used),
+            "custom": custom, "running": running > 0}
+
+
+def set_student_attempts(student_no: str, max_attempts: int | None) -> None:
+    """单独设置某学生的检测次数；None 表示恢复使用全局默认值。"""
+    with closing(connect()) as conn:
+        if max_attempts is None:
+            conn.execute("DELETE FROM student_quota WHERE student_no=?", (student_no,))
+        else:
+            conn.execute(
+                "INSERT INTO student_quota(student_no, max_attempts) VALUES(?, ?) "
+                "ON CONFLICT(student_no) DO UPDATE SET max_attempts=excluded.max_attempts",
+                (student_no, max_attempts),
             )
         conn.commit()
 

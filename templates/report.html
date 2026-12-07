@@ -50,8 +50,8 @@
     {% if sub.status == 'done' %}
     <div class="verdict {{ tone }}">
       <div>
-        <div class="v">{{ sub.ai_level }}</div>
-        {% if sub.ai_mode and sub.ai_mode != '未发现' %}<p class="reason"><b>AI 参与方式：{{ sub.ai_mode }}{% if sub.ai_mode == 'AI 直接操作' %}（AI 代理直接进入虚拟机执行命令，学生没有动手）{% endif %}</b></p>{% endif %}
+        <div class="v">{{ feedback_of(sub) }}</div>
+        <p class="reason"><b>规则结论：{{ sub.ai_level }}{% if sub.ai_mode and sub.ai_mode != '未发现' %}；AI 参与方式：{{ sub.ai_mode }}{% if sub.ai_mode == 'AI 直接操作' %}（命令由 AI 通过命令行接口直接下发，学生没有在终端输入）{% endif %}{% endif %}</b></p>
         <p class="reason">{{ sub.verdict_reason or '—' }}</p>
       </div>
       <div class="c"><b>{{ (sub.ai_score ~ '%') if sub.ai_score is not none else '—' }}</b><span>置信度</span></div>
@@ -107,6 +107,8 @@
       <b>判定规则说明：</b><b>D5 最重要：命令不是学生在终端里输入的，而是 AI 代理传进来执行的（sudo 记录没有终端号、软件安装在命令历史里找不到、虚拟机里有 AI 代理会话记录等）。</b>D1 相邻命令间隔 ≤2 秒出现 ≥3 次；D2 有执行输出时 ≥6 条命令全程无报错；D3 复合命令 ≥2 条且占比 ≥10%；
       D4 在终端里启动过 AI 编程助手或向 AI 提问，或脚本有明显 AI 生成特征（调用大模型 API、安装 SDK 属于实验内容，不算）。D5 命中、D4 有直接证据或 D1~D4 命中 ≥2 条判定为「是AI生成」；
       命中 0 条且数据足够为「不是AI生成」；命令过少、只命中 1 条或证据不足为「无法判定」；SSH 连接失败为「无法链接虚拟机」。<br>
+      <b>反馈状态：</b>D5 命中（命令不是从终端输入，而是 AI 通过命令行接口下发）为「AI自动完成」；其余判定为 AI 生成的为「AI辅助完成」（学生手动操作、命令由 AI 给出）；
+      不是AI生成为「学生自主完成」；连不上虚拟机为「无法连接」；无法判定为「待老师复核」。<br>
       本报告由系统自动生成，结论仅供参考，最终评分以老师复核为准。从虚拟机采集到的原始记录见同文件夹下「虚拟机采集记录.txt」。
     </div>
   </div>

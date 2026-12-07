@@ -58,6 +58,21 @@
 </div>
 
 <section class="card">
+  <div class="card-head"><h2>学生检测次数</h2></div>
+  <form method="post" action="{{ url_for('admin_settings_attempts') }}" class="form">
+    <label>每个学生默认的检测次数
+      <input type="number" name="max_attempts" min="1" max="99" required value="{{ max_attempts }}" style="max-width:160px">
+    </label>
+    <p class="muted small" style="margin:0">学生每提交一次检测算一次；提交后显示「无法连接」（连不上虚拟机）或系统异常的不算。次数用完后学生不能再提交。</p>
+    <div><button class="btn btn-primary" type="submit">保存</button></div>
+  </form>
+  {% if quotas %}
+  <p class="muted small" style="margin:14px 0 6px">以下学生单独设置过次数（在学生详情页修改，留空即恢复默认）：</p>
+  <p class="small" style="margin:0">{% for q in quotas %}<span class="mono">{{ q.student_no }}</span>：{{ q.max_attempts }} 次{% if not loop.last %}；{% endif %}{% endfor %}</p>
+  {% endif %}
+</section>
+
+<section class="card">
   <details>
     <summary><b>查看固定判定提示词</b>（切换任何模型都使用这一套约束）</summary>
     <pre class="log-view prompt-view">{{ prompt }}</pre>
