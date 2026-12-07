@@ -130,6 +130,10 @@ MIGRATIONS = {
     "verdict_reason": "TEXT",
     "stage": "TEXT NOT NULL DEFAULT ''",   # 检测进度：connect / collect / rules / llm / done
     "ai_mode": "TEXT NOT NULL DEFAULT ''",  # AI 参与方式：AI 直接操作 / AI 给命令·学生执行 / 疑似 AI 直接操作 / 未发现
+    # 老师人工复核：最终反馈状态（空 = 沿用系统结论）、复核意见、复核时间；重新判定不会清掉
+    "teacher_feedback": "TEXT NOT NULL DEFAULT ''",
+    "teacher_note": "TEXT NOT NULL DEFAULT ''",
+    "teacher_reviewed_at": "TEXT NOT NULL DEFAULT ''",
 }
 
 

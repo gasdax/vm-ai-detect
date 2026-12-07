@@ -51,6 +51,7 @@
     <div class="verdict {{ tone }}">
       <div>
         <div class="v">{{ feedback_of(sub) }}</div>
+        {% if teacher_feedback_of(sub) %}<p class="reason"><b>老师已人工复核（{{ sub.teacher_reviewed_at }}），系统原结论：{{ system_feedback_of(sub) }}{% if sub.teacher_note %}；复核意见：{{ sub.teacher_note }}{% endif %}</b></p>{% endif %}
         <p class="reason"><b>规则结论：{{ sub.ai_level }}{% if sub.ai_mode and sub.ai_mode != '未发现' %}；AI 参与方式：{{ sub.ai_mode }}{% if sub.ai_mode == 'AI 直接操作' %}（命令由 AI 通过命令行接口直接下发，学生没有在终端输入）{% endif %}{% endif %}</b></p>
         <p class="reason">{{ sub.verdict_reason or '—' }}</p>
       </div>

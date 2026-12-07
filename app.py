@@ -75,14 +75,32 @@ app.jinja_env.globals["verdict_tone"] = lambda v: {
     "无法判定": "v-unknown", "无法链接虚拟机": "v-noconn",
 }.get(v or "", "v-noconn")
 
-def feedback_of(row) -> str:
-    """提交的反馈状态；未完成的返回空字符串。"""
+def system_feedback_of(row) -> str:
+    """系统（规则/大模型）给出的反馈状态，不含老师复核；未完成的返回空字符串。"""
     if row["status"] != "done":
         return ""
     return analyzer.feedback_status(row["ai_level"], row["ai_mode"])
 
 
+def teacher_feedback_of(row) -> str:
+    """老师人工复核定下的反馈状态；没复核过返回空字符串。"""
+    if row["status"] != "done" or "teacher_feedback" not in row.keys():
+        return ""
+    return row["teacher_feedback"] or ""
+
+
+def feedback_of(row) -> str:
+    """最终反馈状态：老师复核过以老师为准，否则用系统结论。"""
+    return teacher_feedback_of(row) or system_feedback_of(row)
+
+
+# 老师复核可以选的最终状态（「无法连接」没有采集记录，不能人工改判）
+TEACHER_FEEDBACKS = (analyzer.FB_SELF, analyzer.FB_ASSIST, analyzer.FB_AUTO)
+
 app.jinja_env.globals["feedback_of"] = feedback_of
+app.jinja_env.globals["system_feedback_of"] = system_feedback_of
+app.jinja_env.globals["teacher_feedback_of"] = teacher_feedback_of
+app.jinja_env.globals["TEACHER_FEEDBACKS"] = TEACHER_FEEDBACKS
 app.jinja_env.globals["feedback_class"] = lambda f: {
     analyzer.FB_AUTO: "badge-agent", analyzer.FB_ASSIST: "badge-heavy",
     analyzer.FB_SELF: "badge-human", analyzer.FB_REVIEW: "badge-light",
@@ -819,6 +837,34 @@ def admin_review(sid):
     return redirect(url_for("admin_submission", sid=sid))
 
 
+@app.route("/admin/submission/<int:sid>/teacher_review", methods=["POST"])
+@admin_required
+def admin_teacher_review(sid):
+    """老师人工复核：给出最终反馈状态（覆盖系统结论），或撤销复核恢复系统结论。"""
+    row = get_submission(sid=sid)
+    if not row:
+        abort(404)
+    if row["status"] != "done" or system_feedback_of(row) == analyzer.FB_NOCONN:
+        flash("这条提交没有完成检测（或连不上虚拟机），无法人工复核。", "error")
+        return redirect(url_for("admin_submission", sid=sid))
+    final = (request.form.get("teacher_feedback") or "").strip()
+    note = (request.form.get("teacher_note") or "").strip()[:500]
+    if final and final not in TEACHER_FEEDBACKS:
+        flash("复核结果无效，请重新选择。", "error")
+        return redirect(url_for("admin_submission", sid=sid))
+    with db.closing(db.connect()) as conn:
+        conn.execute(
+            "UPDATE submissions SET teacher_feedback=?, teacher_note=?, teacher_reviewed_at=? WHERE id=?",
+            (final, note if final else "", now_str() if final else "", sid),
+        )
+        conn.commit()
+    if final:
+        flash("复核已保存，最终结果为「%s」，学生页面同步显示。" % final, "ok")
+    else:
+        flash("已撤销人工复核，恢复系统结论「%s」。" % system_feedback_of(row), "ok")
+    return redirect(url_for("admin_submission", sid=sid))
+
+
 def _export_rows(ids: list[int] | None = None):
     sql = """SELECT s.*, a.status AS appeal_status, a.teacher_score, a.teacher_comment
              FROM submissions s LEFT JOIN appeals a ON a.submission_id=s.id"""
@@ -920,6 +966,7 @@ def build_summary_xlsx(rows) -> bytes:
     headers = [
         "学号", "姓名", "第几次检测", "虚拟机", "反馈状态", "判定结果", "AI参与方式", "置信度", "判定理由",
         "详细依据", "实验结果文件", "提交时间", "检测用时(秒)", "申诉状态", "老师最终评分",
+        "老师复核",
     ]
     nth = attempt_numbers(rows)
     ws.append(headers)
@@ -958,6 +1005,10 @@ def build_summary_xlsx(rows) -> bytes:
             r["verdict_reason"] or "", evidence, r["result_file_name"] or "",
             r["created_at"], r["duration_seconds"] or "-", appeal_status,
             r["teacher_score"] if r["teacher_score"] is not None else "-",
+            ("已复核为「%s」（系统原结论：%s）%s" % (
+                teacher_feedback_of(r), system_feedback_of(r),
+                ("；" + r["teacher_note"]) if r["teacher_note"] else "",
+            )) if teacher_feedback_of(r) else "-",
         ])
         c = ws.cell(row=ws.max_row, column=5)
         if fb == analyzer.FB_AUTO:
@@ -966,7 +1017,7 @@ def build_summary_xlsx(rows) -> bytes:
         elif fb in fills:
             c.fill = PatternFill("solid", fgColor=fills[fb])
 
-    widths = [14, 10, 10, 20, 14, 12, 18, 8, 40, 80, 24, 20, 12, 10, 12]
+    widths = [14, 10, 10, 20, 14, 12, 18, 8, 40, 80, 24, 20, 12, 10, 12, 36]
     for i, width in enumerate(widths):
         ws.column_dimensions[chr(65 + i)].width = width
     for row in ws.iter_rows(min_row=2):

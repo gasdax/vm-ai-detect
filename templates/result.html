@@ -89,7 +89,8 @@
     <span class="notice-ico">{{ verdict_icon(data.verdict) }}</span>
     <span class="notice-tag">接下来</span>
     <span class="notice-text">
-      {% if fb == '无法连接' %}这次连不上虚拟机，<b>不扣检测次数</b>。请检查：虚拟机已开机、已开启 SSH；填的是本地电脑的 10 网段 IP 和映射端口（参考实验四第 4 小任务）；账号密码正确，然后重新提交。
+      {% if teacher_feedback_of(sub) %}<b>老师已人工复核</b>（{{ sub.teacher_reviewed_at }}），最终结果为「{{ fb }}」{% if system_feedback_of(sub) != fb %}，系统原判定为「{{ system_feedback_of(sub) }}」{% endif %}。{% if sub.teacher_note %}老师意见：{{ sub.teacher_note }}{% endif %}
+      {% elif fb == '无法连接' %}这次连不上虚拟机，<b>不扣检测次数</b>。请检查：虚拟机已开机、已开启 SSH；填的是本地电脑的 10 网段 IP 和映射端口（参考实验四第 4 小任务）；账号密码正确，然后重新提交。
       {% elif fb == '学生自主完成' %}各项检测均未发现 AI 参与，判定为你自主完成，不需要再做什么，可以截图保存本页。
       {% elif fb == 'AI辅助完成' %}操作是你在终端里完成的，但系统发现命令来自 AI（成段复制粘贴、向 AI 求助等迹象），老师会结合实验结果复核。如果确实是你自己完成的，请在下面提交申诉。
       {% elif fb == 'AI自动完成' %}系统发现命令不是在终端里输入的，而是由 AI 通过命令行接口直接下发到虚拟机执行的，老师会结合实验结果复核。如有异议请在下面提交申诉。

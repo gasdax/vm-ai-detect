@@ -5,9 +5,11 @@
 {% block content %}
 {% if sub.status == 'done' %}
 {% set fb = feedback_of(sub) %}
+{% set sys_fb = system_feedback_of(sub) %}
+{% set t_fb = teacher_feedback_of(sub) %}
 <section class="banner {{ feedback_tone(fb) }}">
   <div>
-    <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 提交 #{{ sub.id }}{% if sub.id in nth %} · 第 {{ nth[sub.id] }} 次检测{% endif %}</div>
+    <div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }} · 提交 #{{ sub.id }}{% if sub.id in nth %} · 第 {{ nth[sub.id] }} 次检测{% endif %}{% if t_fb %} · 老师已复核（系统原结论：{{ sys_fb }}）{% endif %}</div>
     <h1>{{ fb }}</h1>
     {% if sub.ai_mode in ('部分 AI 直接操作', '疑似 AI 直接操作') %}<div>{{ mode_tag(sub.ai_mode) | replace('mode-tag', 'mode-tag mode-big') }}</div>{% endif %}
     <p>{{ sub.verdict_reason or '—' }}</p>
@@ -19,6 +21,7 @@
     </div>
     <div class="banner-actions">
       <a class="bbtn solid" href="{{ url_for('admin_export_zip', ids=sub.id) }}">{{ icon('download') }}导出该生结果与报告</a>
+      {% if sys_fb != '无法连接' %}<a class="bbtn" href="#teacher-review">{{ '修改复核结果' if t_fb else '人工复核' }}</a>{% endif %}
       <a class="bbtn" href="{{ url_for('admin_report', sid=sub.id) }}" target="_blank">查看检测报告</a>
       {% if sub.result_file_path %}<a class="bbtn" href="{{ url_for('admin_result_file', sid=sub.id) }}">下载实验结果</a>{% endif %}
       {% if can_rejudge(sub) %}
@@ -45,8 +48,41 @@
 <section class="banner"><div><div class="banner-kicker">{{ sub.student_name }} / {{ sub.student_no }}</div><h1>检测仍在进行中</h1><p>请稍后刷新。</p></div></section>
 {% endif %}
 
+{% macro teacher_review_panel() %}
+{% set sys_fb = system_feedback_of(sub) %}
+{% set t_fb = teacher_feedback_of(sub) %}
+<section class="panel" id="teacher-review">
+  <div class="panel-head">
+    <div><h2>老师人工复核</h2>
+      <p>{% if t_fb %}已于 {{ sub.teacher_reviewed_at }} 复核为「{{ t_fb }}」，系统原结论「{{ sys_fb }}」{% else %}系统结论「{{ sys_fb }}」{% if sys_fb == '待老师复核' %}，证据不足，需要你看完下面的依据和原始记录后定性{% else %}，如判断有误可在这里改判{% endif %}{% endif %}</p></div>
+    <span class="badge {{ 'badge-human' if t_fb else 'badge-light' }}">{{ '已复核' if t_fb else '未复核' }}</span>
+  </div>
+  <form method="post" action="{{ url_for('admin_teacher_review', sid=sub.id) }}" class="form review-form">
+    <div class="form-row">
+      <label>最终结果
+        <select name="teacher_feedback" required>
+          <option value="" disabled {{ 'selected' if not t_fb }}>请选择…</option>
+          {% for opt in TEACHER_FEEDBACKS %}<option value="{{ opt }}" {{ 'selected' if t_fb == opt }}>{{ opt }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>复核意见（学生能看到，可留空）
+        <input type="text" name="teacher_note" maxlength="500" value="{{ sub.teacher_note or '' }}"
+               placeholder="例如：核对原始记录，命令为学生逐条输入，有正常调试过程">
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-primary" type="submit">保存复核结果</button>
+      {% if t_fb %}<button class="btn" type="submit" formnovalidate name="teacher_feedback" value=""
+              onclick="return confirm('撤销人工复核，恢复系统结论「{{ sys_fb }}」？');">撤销复核</button>{% endif %}
+    </div>
+    <p class="muted small" style="margin:0">复核结果覆盖系统结论，学生页面、总览、导出都以它为准；之后再「重新判定」只更新系统结论，不会清掉复核结果。</p>
+  </form>
+</section>
+{% endmacro %}
+
 <div class="grid-2">
   <div>
+    {% if sub.status == 'done' and system_feedback_of(sub) == '待老师复核' and not teacher_feedback_of(sub) %}{{ teacher_review_panel() }}{% endif %}
     {% if dimensions %}
     <section class="panel">
       <div class="panel-head"><div><h2>{{ dimensions|length }} 条规则的检查结果</h2></div><span class="panel-ico">{{ icon('target') }}</span></div>
@@ -73,6 +109,8 @@
       </ul>
     </section>
     {% endif %}
+
+    {% if sub.status == 'done' and system_feedback_of(sub) != '无法连接' and not (system_feedback_of(sub) == '待老师复核' and not teacher_feedback_of(sub)) %}{{ teacher_review_panel() }}{% endif %}
 
     <section class="panel">
       <div class="panel-head">

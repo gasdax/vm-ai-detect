@@ -104,7 +104,7 @@
           <td>
             {% if r.status in ('queued', 'running') %}<span class="status status-running">检测中</span>
             {% elif r.status == 'failed' %}<span class="status status-failed">系统异常</span>
-            {% elif fb %}<span class="badge {{ feedback_class(fb) }}">{{ fb }}</span>{% if r.ai_mode in ('部分 AI 直接操作', '疑似 AI 直接操作') %}{{ mode_tag(r.ai_mode) }}{% endif %}
+            {% elif fb %}<span class="badge {{ feedback_class(fb) }}">{{ fb }}</span>{% if teacher_feedback_of(r) %}<span class="muted small" title="系统原结论：{{ system_feedback_of(r) }}"> · 老师复核</span>{% endif %}{% if r.ai_mode in ('部分 AI 直接操作', '疑似 AI 直接操作') %}{{ mode_tag(r.ai_mode) }}{% endif %}
             {% else %}<span class="muted">—</span>{% endif %}
           </td>
           <td class="muted" style="white-space:nowrap">{% if r.id in nth %}第 {{ nth[r.id] }}/{{ limit }} 次{% else %}不计次数{% endif %}</td>
