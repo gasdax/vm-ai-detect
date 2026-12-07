@@ -90,14 +90,14 @@
         <tr>
           <th class="ck"><input type="checkbox" id="checkAll" title="全选当前列表"></th>
           <th>学号</th><th>姓名</th><th>反馈状态</th><th>检测次数</th><th>置信度</th>
-          <th>判定理由</th><th>申诉</th><th>提交时间</th><th></th>
+          <th>判定理由</th><th>申诉</th><th>提交时间</th><th class="act">操作</th>
         </tr>
       </thead>
       <tbody>
         {% for r in rows %}
         {% set fb = feedback_of(r) %}
         {% set limit = quotas.get(r.student_no, default_attempts) %}
-        <tr data-search="{{ r.student_no }} {{ r.student_name }} {{ r.host_ip }}" data-feedback="{{ fb }}" data-appeal="{{ r.appeal_status or '' }}" data-latest="{{ '1' if r.id in latest_ids else '' }}">
+        <tr data-search="{{ r.student_no }} {{ r.student_name }} {{ r.host_ip }}" data-feedback="{{ fb }}" data-appeal="{{ r.appeal_status or '' }}" data-latest="{{ '1' if r.id in latest_ids else '' }}" data-href="{{ url_for('admin_submission', sid=r.id) }}">
           <td class="ck"><input type="checkbox" name="ids" value="{{ r.id }}" class="row-ck"></td>
           <td class="mono">{{ r.student_no }}</td>
           <td>{{ r.student_name }}</td>
@@ -116,7 +116,7 @@
             {% else %}<span class="muted">—</span>{% endif %}
           </td>
           <td class="muted">{{ r.created_at[5:16] }}</td>
-          <td><a class="link" href="{{ url_for('admin_submission', sid=r.id) }}">详情 →</a></td>
+          <td class="act"><a class="link" href="{{ url_for('admin_submission', sid=r.id) }}">{{ '去复核 →' if fb == '待老师复核' or r.appeal_status == 'pending' else '详情 →' }}</a></td>
         </tr>
         {% else %}
         <tr><td colspan="10" class="empty">还没有学生提交。可以点上方「生成演示数据」先看看效果。</td></tr>
@@ -164,6 +164,12 @@
   }
   checkAll.addEventListener('change', () => { visibleCks().forEach(c => c.checked = checkAll.checked); refreshSel(); });
   document.getElementById('resultTable').addEventListener('change', e => { if (e.target.classList.contains('row-ck')) refreshSel(); });
+  // 点击整行进入详情（点勾选框、链接时除外；选中文字时不跳转）
+  document.getElementById('resultTable').addEventListener('click', e => {
+    const tr = e.target.closest('tr[data-href]');
+    if (!tr || e.target.closest('a, input, label, button, td.ck') || String(window.getSelection())) return;
+    location.href = tr.dataset.href;
+  });
   searchBox.addEventListener('input', refreshSel);
   verdictFilter.addEventListener('change', refreshSel);
   const sg = document.getElementById('showAgent');

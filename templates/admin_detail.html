@@ -53,23 +53,35 @@
 {% set t_fb = teacher_feedback_of(sub) %}
 <section class="panel" id="teacher-review">
   <div class="panel-head">
-    <div><h2>老师人工复核</h2>
+    <div><h2>老师复核{% if appeal %}（含学生申诉）{% endif %}</h2>
       <p>{% if t_fb %}已于 {{ sub.teacher_reviewed_at }} 复核为「{{ t_fb }}」，系统原结论「{{ sys_fb }}」{% else %}系统结论「{{ sys_fb }}」{% if sys_fb == '待老师复核' %}，证据不足，需要你看完下面的依据和原始记录后定性{% else %}，如判断有误可在这里改判{% endif %}{% endif %}</p></div>
     <span class="badge {{ 'badge-human' if t_fb else 'badge-light' }}">{{ '已复核' if t_fb else '未复核' }}</span>
   </div>
+  {% if appeal %}
+  <div class="appeal-content" style="margin-bottom:14px">
+    <b>学生申诉</b>（{{ appeal.created_at }}，{{ '待处理' if appeal.status == 'pending' else '已处理' }}）：{{ appeal.content }}
+  </div>
+  {% endif %}
+  {% set cur = t_fb or (sys_fb if sys_fb in TEACHER_FEEDBACKS else '') %}
   <form method="post" action="{{ url_for('admin_teacher_review', sid=sub.id) }}" class="form review-form">
     <div class="form-row">
       <label>最终结果
         <select name="teacher_feedback" required>
-          <option value="" disabled {{ 'selected' if not t_fb }}>请选择…</option>
-          {% for opt in TEACHER_FEEDBACKS %}<option value="{{ opt }}" {{ 'selected' if t_fb == opt }}>{{ opt }}</option>{% endfor %}
+          <option value="" disabled {{ 'selected' if not cur }}>请选择…</option>
+          {% for opt in TEACHER_FEEDBACKS %}<option value="{{ opt }}" {{ 'selected' if cur == opt }}>{{ opt }}{{ '（系统结论）' if opt == sys_fb }}</option>{% endfor %}
         </select>
       </label>
-      <label>复核意见（学生能看到，可留空）
-        <input type="text" name="teacher_note" maxlength="500" value="{{ sub.teacher_note or '' }}"
-               placeholder="例如：核对原始记录，命令为学生逐条输入，有正常调试过程">
+      {% if appeal %}
+      <label>老师最终评分（0-100，可留空）
+        <input type="number" name="teacher_score" min="0" max="100"
+               value="{{ appeal.teacher_score if appeal.teacher_score is not none else '' }}">
       </label>
+      {% endif %}
     </div>
+    <label>复核意见（学生能看到，可留空）
+      <input type="text" name="teacher_note" maxlength="500" value="{{ sub.teacher_note or (appeal.teacher_comment if appeal else '') or '' }}"
+             placeholder="例如：核对原始记录，命令为学生逐条输入，有正常调试过程">
+    </label>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-primary" type="submit">保存复核结果</button>
       {% if t_fb %}<button class="btn" type="submit" formnovalidate name="teacher_feedback" value=""
@@ -82,7 +94,9 @@
 
 <div class="grid-2">
   <div>
-    {% if sub.status == 'done' and system_feedback_of(sub) == '待老师复核' and not teacher_feedback_of(sub) %}{{ teacher_review_panel() }}{% endif %}
+    {% set can_review = sub.status == 'done' and system_feedback_of(sub) != '无法连接' %}
+    {% set review_first = can_review and ((system_feedback_of(sub) == '待老师复核' and not teacher_feedback_of(sub)) or (appeal and appeal.status == 'pending')) %}
+    {% if review_first %}{{ teacher_review_panel() }}{% endif %}
     {% if dimensions %}
     <section class="panel">
       <div class="panel-head"><div><h2>{{ dimensions|length }} 条规则的检查结果</h2></div><span class="panel-ico">{{ icon('target') }}</span></div>
@@ -110,35 +124,7 @@
     </section>
     {% endif %}
 
-    {% if sub.status == 'done' and system_feedback_of(sub) != '无法连接' and not (system_feedback_of(sub) == '待老师复核' and not teacher_feedback_of(sub)) %}{{ teacher_review_panel() }}{% endif %}
-
-    <section class="panel">
-      <div class="panel-head">
-        <div><h2>申诉复核</h2>{% if appeal %}<p>学生提交于 {{ appeal.created_at }}</p>{% endif %}</div>
-        {% if appeal %}
-          <span class="badge {{ 'badge-light' if appeal.status == 'pending' else 'badge-human' }}">{{ '待复核' if appeal.status == 'pending' else '已复核' }}</span>
-        {% endif %}
-      </div>
-      {% if appeal %}
-        <p class="appeal-content">{{ appeal.content }}</p>
-        <form method="post" action="{{ url_for('admin_review', sid=sub.id) }}" class="form review-form">
-          <div class="form-row">
-            <label>老师最终评分（0-100，可留空）
-              <input type="number" name="teacher_score" min="0" max="100"
-                     value="{{ appeal.teacher_score if appeal.teacher_score is not none else '' }}">
-            </label>
-            <label>复核意见
-              <input type="text" name="teacher_comment" maxlength="500"
-                     value="{{ appeal.teacher_comment or '' }}" placeholder="例如：经核对日志，维持原判定">
-            </label>
-          </div>
-          <div><button class="btn btn-primary" type="submit">保存复核结果</button></div>
-        </form>
-        {% if appeal.reviewed_at %}<p class="muted small">上次复核：{{ appeal.reviewed_at }}</p>{% endif %}
-      {% else %}
-        <p class="muted" style="margin:0">该学生没有提交申诉。</p>
-      {% endif %}
-    </section>
+    {% if can_review and not review_first %}{{ teacher_review_panel() }}{% endif %}
 
     {% if sub.log_text %}
     <details class="more" style="margin:0 0 18px">

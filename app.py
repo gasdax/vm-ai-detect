@@ -805,65 +805,51 @@ def admin_rejudge_many():
     return redirect(url_for("admin_dashboard"))
 
 
-@app.route("/admin/submission/<int:sid>/review", methods=["POST"])
+@app.route("/admin/submission/<int:sid>/teacher_review", methods=["POST"])
 @admin_required
-def admin_review(sid):
+def admin_teacher_review(sid):
+    """老师复核（含学生申诉）：给出最终反馈状态（覆盖系统结论）、复核意见，有申诉时同时记评分并标为已处理；
+    teacher_feedback 为空表示撤销复核、恢复系统结论。"""
     row = get_submission(sid=sid)
     if not row:
         abort(404)
+    back = url_for("admin_submission", sid=sid) + "#teacher-review"
+    if row["status"] != "done" or system_feedback_of(row) == analyzer.FB_NOCONN:
+        flash("这条提交没有完成检测（或连不上虚拟机），无法人工复核。", "error")
+        return redirect(back)
+    final = (request.form.get("teacher_feedback") or "").strip()
+    note = (request.form.get("teacher_note") or "").strip()[:500]
+    if final and final not in TEACHER_FEEDBACKS:
+        flash("请选择最终结果。", "error")
+        return redirect(back)
     appeal = get_appeal(sid)
-    if not appeal:
-        flash("这条提交没有申诉记录。", "error")
-        return redirect(url_for("admin_submission", sid=sid))
-    score_text = (request.form.get("teacher_score") or "").strip()
-    comment = (request.form.get("teacher_comment") or "").strip()
     score = None
-    if score_text:
+    score_text = (request.form.get("teacher_score") or "").strip()
+    if final and appeal and score_text:
         try:
             score = int(score_text)
             if not (0 <= score <= 100):
                 raise ValueError
         except ValueError:
             flash("老师最终评分必须是 0-100 的整数。", "error")
-            return redirect(url_for("admin_submission", sid=sid))
-    with db.closing(db.connect()) as conn:
-        conn.execute(
-            """UPDATE appeals SET status='reviewed', teacher_score=?, teacher_comment=?,
-               reviewed_at=? WHERE submission_id=?""",
-            (score, comment, now_str(), sid),
-        )
-        conn.commit()
-    flash("复核结果已保存。检测结论保持不变，老师最终评分单独记录。", "ok")
-    return redirect(url_for("admin_submission", sid=sid))
-
-
-@app.route("/admin/submission/<int:sid>/teacher_review", methods=["POST"])
-@admin_required
-def admin_teacher_review(sid):
-    """老师人工复核：给出最终反馈状态（覆盖系统结论），或撤销复核恢复系统结论。"""
-    row = get_submission(sid=sid)
-    if not row:
-        abort(404)
-    if row["status"] != "done" or system_feedback_of(row) == analyzer.FB_NOCONN:
-        flash("这条提交没有完成检测（或连不上虚拟机），无法人工复核。", "error")
-        return redirect(url_for("admin_submission", sid=sid))
-    final = (request.form.get("teacher_feedback") or "").strip()
-    note = (request.form.get("teacher_note") or "").strip()[:500]
-    if final and final not in TEACHER_FEEDBACKS:
-        flash("复核结果无效，请重新选择。", "error")
-        return redirect(url_for("admin_submission", sid=sid))
+            return redirect(back)
     with db.closing(db.connect()) as conn:
         conn.execute(
             "UPDATE submissions SET teacher_feedback=?, teacher_note=?, teacher_reviewed_at=? WHERE id=?",
             (final, note if final else "", now_str() if final else "", sid),
         )
+        if final and appeal:
+            conn.execute(
+                """UPDATE appeals SET status='reviewed', teacher_score=?, teacher_comment=?,
+                   reviewed_at=? WHERE submission_id=?""",
+                (score, note, now_str(), sid),
+            )
         conn.commit()
     if final:
-        flash("复核已保存，最终结果为「%s」，学生页面同步显示。" % final, "ok")
+        flash("复核已保存，最终结果为「%s」，学生页面和总览已同步。" % final, "ok")
     else:
         flash("已撤销人工复核，恢复系统结论「%s」。" % system_feedback_of(row), "ok")
-    return redirect(url_for("admin_submission", sid=sid))
-
+    return redirect(back)
 
 def _export_rows(ids: list[int] | None = None):
     sql = """SELECT s.*, a.status AS appeal_status, a.teacher_score, a.teacher_comment

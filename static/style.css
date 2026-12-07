@@ -381,6 +381,11 @@ input:focus, select:focus, textarea:focus {
 .table tbody tr:hover { background: #fafbfd; }
 .table .empty { text-align: center; color: var(--muted); padding: 40px; }
 .table .reason { color: var(--muted); font-size: 14px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+/* 「详情」列固定在表格右侧，表格横向滚动时也始终可见；整行可点击进入详情 */
+.table .act { position: sticky; right: 0; background: #fff; box-shadow: -8px 0 8px -8px rgba(15, 22, 35, .18); }
+.table th.act { background: #fafafb; }
+.table tbody tr:hover td.act { background: #fafbfd; }
+.table tbody tr[data-href] { cursor: pointer; }
 .link { font-weight: 500; }
 .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; margin: 0; }
 .info-grid div { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line-2); }
