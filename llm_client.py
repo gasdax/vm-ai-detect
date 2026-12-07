@@ -57,6 +57,8 @@ def _endpoint(base_url: str) -> str:
         raise LLMError("未配置接口地址")
     if url.endswith("/chat/completions"):
         return url
+    if url.endswith("/models"):   # 常见误填：把「模型列表」地址当成接口地址
+        url = url[: -len("/models")]
     return url + "/chat/completions"
 
 
@@ -115,15 +117,14 @@ def chat(settings: dict, messages: list, timeout: int = 90, max_tokens: int = 12
     started = time.time()
     session = requests.Session()
     session.trust_env = False
+    endpoint = _endpoint(base_url)
     try:
-        resp = session.post(
-            _endpoint(base_url), headers=headers, json=payload, timeout=timeout
-        )
+        resp = session.post(endpoint, headers=headers, json=payload, timeout=timeout)
     except requests.RequestException as exc:
         raise LLMError("连接大模型失败：%s" % exc) from None
     if resp.status_code >= 400:
-        detail = resp.text[:300]
-        raise LLMError("大模型返回 HTTP %s：%s" % (resp.status_code, detail))
+        detail = resp.text.strip()[:300] or "（无返回内容，请检查接口地址是否正确）"
+        raise LLMError("大模型返回 HTTP %s：%s（请求地址：%s）" % (resp.status_code, detail, endpoint))
     try:
         data = resp.json()
         content = data["choices"][0]["message"]["content"]
