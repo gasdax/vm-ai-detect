@@ -6,7 +6,7 @@
   <div>
     <span class="eyebrow">系统设置</span>
     <h1>大模型与账号设置</h1>
-    <p class="muted">DeepSeek 云端和本地部署共用同一套判定规则和提示词，切换模型不影响检测逻辑。</p>
+    <p class="muted">DeepSeek 云端、OpenCode 云端和本地部署共用同一套判定规则和提示词，切换模型不影响检测逻辑。</p>
   </div>
   <a class="btn btn-ghost" href="{{ url_for('admin_dashboard') }}">← 返回后台</a>
 </section>
@@ -18,9 +18,14 @@
       <label>大模型来源
         <select name="provider" id="provider">
           <option value="deepseek" {{ 'selected' if settings.provider == 'deepseek' }}>DeepSeek 云端 API</option>
+          <option value="opencode" {{ 'selected' if settings.provider == 'opencode' }}>OpenCode 云端 API</option>
           <option value="local" {{ 'selected' if settings.provider == 'local' }}>本地部署大模型（OpenAI 兼容接口）</option>
         </select>
       </label>
+      <p class="muted small" id="opencodeHint" style="margin:-4px 0 0" {{ '' if settings.provider == 'opencode' else 'hidden' }}>
+        OpenCode：在 OpenCode 控制台创建 API Key 填到下面；模型名填控制台模型列表里的 ID（如 deepseek-v4-pro、kimi-k3、claude-haiku-4-5），按量计费。
+        带 -free 的免费模型只能在 OpenCode 客户端里用，这里调用不了。
+      </p>
       <label>接口地址
         <input type="text" name="base_url" id="baseUrl" value="{{ settings.base_url }}" required
                placeholder="https://api.deepseek.com/v1">
@@ -31,7 +36,7 @@
       </label>
       <label>API Key
         <input type="password" name="api_key" id="apiKey"
-               placeholder="{{ '已配置密钥，留空保持不变' if has_key else '填入 DeepSeek 或本地服务密钥（本地无鉴权可留空）' }}">
+               placeholder="{{ '已配置密钥，留空保持不变' if has_key else '填入 DeepSeek / OpenCode 或本地服务密钥（本地无鉴权可留空）' }}">
       </label>
       <label class="check-line">
         <input type="checkbox" name="enabled" value="1" {{ 'checked' if settings.enabled }}>
@@ -85,10 +90,11 @@
   const baseUrl = document.getElementById('baseUrl');
   const model = document.getElementById('model');
   const defaults = {
-    deepseek: {url: 'https://api.deepseek.com/v1', model: 'deepseek-chat'},
-    local: {url: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b'}
+    {% for key, p in providers.items() %}{{ key }}: {url: {{ p.base_url|tojson }}, model: {{ p.model|tojson }}},
+    {% endfor %}
   };
   provider.addEventListener('change', () => {
+    document.getElementById('opencodeHint').hidden = provider.value !== 'opencode';
     const d = defaults[provider.value];
     const known = Object.values(defaults).map(x => x.url);
     if (!baseUrl.value || known.includes(baseUrl.value)) baseUrl.value = d.url;

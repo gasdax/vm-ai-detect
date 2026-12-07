@@ -989,8 +989,8 @@ def admin_settings():
         model = (request.form.get("model") or "").strip()
         api_key = request.form.get("api_key")
         enabled = request.form.get("enabled") == "1"
-        if provider not in ("deepseek", "local"):
-            flash("大模型来源只能是 DeepSeek 或本地部署。", "error")
+        if provider not in llm_client.PROVIDERS:
+            flash("大模型来源只能是 DeepSeek、OpenCode 或本地部署。", "error")
         elif not base_url.startswith(("http://", "https://")):
             flash("接口地址必须以 http:// 或 https:// 开头。", "error")
         elif not model:
@@ -1009,6 +1009,7 @@ def admin_settings():
         settings=settings,
         has_key=bool(stored.get("llm_api_key")),
         prompt=llm_client.SYSTEM_PROMPT,
+        providers=llm_client.PROVIDERS,
         max_attempts=db.get_default_attempts(),
         quotas=quotas,
     )

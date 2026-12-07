@@ -1,4 +1,8 @@
-"""大模型调用：DeepSeek 云端 / 本地 OpenAI 兼容接口共用同一套提示词。"""
+"""大模型调用：DeepSeek 云端 / OpenCode 云端 / 本地 OpenAI 兼容接口共用同一套提示词。
+
+OpenCode 接入走它的 OpenAI 兼容接口：POST https://opencode.ai/inference/openai/v1/chat/completions，
+请求头 Authorization: Bearer <OpenCode 控制台 API Key>；所有文本模型都能通过这个接口调用。
+"""
 from __future__ import annotations
 
 import json
@@ -34,6 +38,13 @@ evidence 必须引用具体日志点（时间、命令、报错或文件名）�
 """
 
 LEVELS = ("是AI生成", "不是AI生成", "无法判定")
+
+# 各来源的默认接口地址 / 模型，以及是否必须填 API Key
+PROVIDERS = {
+    "deepseek": {"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat", "need_key": True},
+    "opencode": {"name": "OpenCode", "base_url": "https://opencode.ai/inference/openai/v1", "model": "deepseek-v4-pro", "need_key": True},
+    "local": {"name": "本地部署", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b", "need_key": False},
+}
 
 
 class LLMError(Exception):
@@ -85,8 +96,9 @@ def chat(settings: dict, messages: list, timeout: int = 90, max_tokens: int = 12
     base_url = settings.get("base_url", "")
     api_key = settings.get("api_key", "")
     model = settings.get("model", "")
-    if provider == "deepseek" and not api_key:
-        raise LLMError("未配置 DeepSeek API Key")
+    info = PROVIDERS.get(provider)
+    if info and info["need_key"] and not api_key:
+        raise LLMError("未配置 %s API Key" % info["name"])
     if not model:
         raise LLMError("未配置模型名称")
 
