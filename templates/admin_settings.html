@@ -18,15 +18,19 @@
       <label>大模型来源
         <select name="provider" id="provider">
           <option value="deepseek" {{ 'selected' if settings.provider == 'deepseek' }}>DeepSeek 云端 API</option>
-          <option value="opencode" {{ 'selected' if settings.provider == 'opencode' }}>OpenCode 云端 API</option>
+          <option value="opencode" {{ 'selected' if settings.provider == 'opencode' }}>OpenCode 云端 API（按量付费）</option>
+          <option value="opencode_go" {{ 'selected' if settings.provider == 'opencode_go' }}>OpenCode Go 套餐</option>
           <option value="local" {{ 'selected' if settings.provider == 'local' }}>本地部署大模型（OpenAI 兼容接口）</option>
         </select>
       </label>
-      <p class="muted small" id="opencodeHint" style="margin:-4px 0 0" {{ '' if settings.provider == 'opencode' else 'hidden' }}>
-        OpenCode：在 OpenCode 控制台创建 API Key 填到下面；模型名填控制台模型列表里的 ID（如 deepseek-v4-pro、kimi-k3、claude-haiku-4-5），按量计费。
+      <p class="muted small provider-hint" data-for="opencode" style="margin:-4px 0 0" {{ '' if settings.provider == 'opencode' else 'hidden' }}>
+        OpenCode 按量付费：接口地址由系统自动设置，只需在 OpenCode 控制台创建 API Key 填到下面；模型名填控制台模型列表里的 ID（如 deepseek-v4-pro、kimi-k3、claude-haiku-4-5）。
         带 -free 的免费模型只能在 OpenCode 客户端里用，这里调用不了。
       </p>
-      <label>接口地址
+      <p class="muted small provider-hint" data-for="opencode_go" style="margin:-4px 0 0" {{ '' if settings.provider == 'opencode_go' else 'hidden' }}>
+        OpenCode Go 套餐：接口地址由系统自动设置，只需填订阅了 Go 的工作区里的 API Key；模型名如 deepseek-v4.1-flash、deepseek-v4-pro、kimi-k3、glm-5.4、qwen3.8-max。
+      </p>
+      <label id="baseUrlRow" {{ 'hidden' if providers[settings.provider] is defined and providers[settings.provider].fixed_url }}>接口地址
         <input type="text" name="base_url" id="baseUrl" value="{{ settings.base_url }}" required
                placeholder="https://api.deepseek.com/v1">
       </label>
@@ -90,11 +94,19 @@
   const baseUrl = document.getElementById('baseUrl');
   const model = document.getElementById('model');
   const defaults = {
-    {% for key, p in providers.items() %}{{ key }}: {url: {{ p.base_url|tojson }}, model: {{ p.model|tojson }}},
+    {% for key, p in providers.items() %}{{ key }}: {url: {{ p.base_url|tojson }}, model: {{ p.model|tojson }}, fixed: {{ p.fixed_url|tojson }}},
     {% endfor %}
   };
+  function refreshProvider() {
+    document.querySelectorAll('.provider-hint').forEach(p => { p.hidden = p.dataset.for !== provider.value; });
+    // OpenCode 的接口地址由系统固定：隐藏地址框，也不参与表单校验
+    const fixed = !!(defaults[provider.value] || {}).fixed;
+    document.getElementById('baseUrlRow').hidden = fixed;
+    baseUrl.disabled = fixed;
+  }
+  refreshProvider();
   provider.addEventListener('change', () => {
-    document.getElementById('opencodeHint').hidden = provider.value !== 'opencode';
+    refreshProvider();
     const d = defaults[provider.value];
     const known = Object.values(defaults).map(x => x.url);
     if (!baseUrl.value || known.includes(baseUrl.value)) baseUrl.value = d.url;

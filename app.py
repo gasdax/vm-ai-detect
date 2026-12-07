@@ -989,6 +989,8 @@ def admin_settings():
         model = (request.form.get("model") or "").strip()
         api_key = request.form.get("api_key")
         enabled = request.form.get("enabled") == "1"
+        if provider in llm_client.PROVIDERS and llm_client.PROVIDERS[provider]["fixed_url"]:
+            base_url = llm_client.PROVIDERS[provider]["base_url"]   # OpenCode 地址由系统固定
         if provider not in llm_client.PROVIDERS:
             flash("大模型来源只能是 DeepSeek、OpenCode 或本地部署。", "error")
         elif not base_url.startswith(("http://", "https://")):

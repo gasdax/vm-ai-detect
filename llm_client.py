@@ -1,13 +1,17 @@
 """大模型调用：DeepSeek 云端 / OpenCode 云端 / 本地 OpenAI 兼容接口共用同一套提示词。
 
-OpenCode 接入走它的 OpenAI 兼容接口：POST https://opencode.ai/inference/openai/v1/chat/completions，
-请求头 Authorization: Bearer <OpenCode 控制台 API Key>；所有文本模型都能通过这个接口调用。
+OpenCode 接入走它的 OpenAI 兼容接口，接口地址由系统固定，不用老师填写：
+- 按量付费：https://opencode.ai/inference/openai/v1/chat/completions
+- Go 套餐：  https://opencode.ai/inference/go/openai/v1/chat/completions
+请求头 Authorization: Bearer <OpenCode 控制台 API Key>；Go 套餐还要求每次对话带稳定的 x-opencode-session，
+并用自己的 User-Agent 标识客户端（见 opencode.ai/docs/console/harnesses）。
 """
 from __future__ import annotations
 
 import json
 import re
 import time
+import uuid
 
 import requests
 
@@ -39,12 +43,18 @@ evidence 必须引用具体日志点（时间、命令、报错或文件名）�
 
 LEVELS = ("是AI生成", "不是AI生成", "无法判定")
 
-# 各来源的默认接口地址 / 模型，以及是否必须填 API Key
+# 各来源的默认接口地址 / 模型；need_key 是否必须填 API Key；fixed_url 接口地址由系统固定（页面不显示地址框）
 PROVIDERS = {
-    "deepseek": {"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat", "need_key": True},
-    "opencode": {"name": "OpenCode", "base_url": "https://opencode.ai/inference/openai/v1", "model": "deepseek-v4-pro", "need_key": True},
-    "local": {"name": "本地部署", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b", "need_key": False},
+    "deepseek": {"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat",
+                 "need_key": True, "fixed_url": False},
+    "opencode": {"name": "OpenCode 按量付费", "base_url": "https://opencode.ai/inference/openai/v1",
+                 "model": "deepseek-v4-pro", "need_key": True, "fixed_url": True},
+    "opencode_go": {"name": "OpenCode Go 套餐", "base_url": "https://opencode.ai/inference/go/openai/v1",
+                    "model": "deepseek-v4.1-flash", "need_key": True, "fixed_url": True},
+    "local": {"name": "本地部署", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b",
+              "need_key": False, "fixed_url": False},
 }
+USER_AGENT = "vm-ai-detect/1.0"
 
 
 class LLMError(Exception):
@@ -103,10 +113,16 @@ def chat(settings: dict, messages: list, timeout: int = 90, max_tokens: int = 12
         raise LLMError("未配置 %s API Key" % info["name"])
     if not model:
         raise LLMError("未配置模型名称")
+    if info and info["fixed_url"]:
+        base_url = info["base_url"]   # OpenCode 的地址固定，忽略页面上可能残留的旧地址
 
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = "Bearer " + api_key
+    if provider.startswith("opencode"):
+        # 每次检测是一段独立对话：给一个会话 ID，并用本系统自己的 User-Agent（Go 套餐必须带会话 ID）
+        headers["x-opencode-session"] = "ses_" + uuid.uuid4().hex
+        headers["User-Agent"] = USER_AGENT
     payload = {
         "model": model,
         "messages": messages,
