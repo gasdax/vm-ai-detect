@@ -16,6 +16,8 @@
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 import socket
 import time
@@ -28,9 +30,10 @@ import paramiko
 class FetchError(Exception):
     """kind = 'connect'：无法连接/登录虚拟机；kind = 'empty'：连上了但没有可分析的数据。"""
 
-    def __init__(self, message: str, kind: str = "connect"):
+    def __init__(self, message: str, kind: str = "connect", vm_ids: dict | None = None):
         super().__init__(message)
         self.kind = kind
+        self.vm_ids = vm_ids or {}   # 已连上时采集到的虚拟机身份（用于检查是否用了别人的虚拟机）
 
 
 @dataclass
@@ -41,6 +44,7 @@ class VMEvidence:
     mode_lines: list[str] = field(default_factory=list) # 操作方式证据（见 _mode_lines）
     scripts: str = ""                       # 最近修改的脚本片段
     hostname: str = ""
+    vm_ids: dict = field(default_factory=dict)  # 虚拟机身份：machine_id / host_key / product_uuid / macs
 
     def to_text(self) -> str:
         parts = []
@@ -62,6 +66,10 @@ class VMEvidence:
 REMOTE_SCRIPT = r"""
 printf '\n%s\n' '===HOSTNAME==='
 hostname 2>/dev/null
+printf '\n%s\n' '===MACHINE==='
+echo "MACHINE_ID|$(cat /etc/machine-id 2>/dev/null)"
+for i in /sys/class/net/*; do n=$(basename "$i"); [ -e "$i/device" ] || continue; echo "MAC|$n|$(cat "$i/address" 2>/dev/null)"; done
+echo "ROOT_FS|$(findmnt -no UUID / 2>/dev/null)"
 printf '\n%s\n' '===BASH_HISTORY==='
 cat "$HOME/.bash_history" 2>/dev/null
 printf '\n%s\n' '===ZSH_HISTORY==='
@@ -101,6 +109,11 @@ find "$HOME" -maxdepth 3 -type f \( -name '*.sh' -o -name '*.py' -o -name '*.con
   echo "##### FILE: $f"
   head -n 40 "$f" 2>/dev/null
 done
+"""
+
+# BIOS UUID（VMware 每台虚拟机不同）只有 root 能读；读不到就只用 machine-id、SSH 主机密钥和网卡 MAC
+UUID_SCRIPT = r"""
+cat /sys/class/dmi/id/product_uuid 2>/dev/null || sudo -S -p '' cat /sys/class/dmi/id/product_uuid 2>/dev/null
 """
 
 # auth.log 需要 adm 组或 sudo；用学生提供的密码 sudo -S 读取，读不到就跳过
@@ -197,7 +210,7 @@ def _parse_auth(auth_raw: str, username: str, cutoff: float | None, self_times: 
             if mine or s.group("user") != username:
                 continue
             cmd = re.sub(r"^/usr/s?bin/|^/s?bin/", "", s.group("cmd").strip())
-            if "/var/log/auth.log" in cmd:
+            if "/var/log/auth.log" in cmd or "/sys/class/dmi/id/product_uuid" in cmd:   # 本系统自己的读取
                 continue
             tty = SUDO_TTY.search(line)
             sudo_lines.append("[%s] $ sudo %s" % (ts, cmd))
@@ -295,6 +308,11 @@ def collect_vm_evidence(host: str, port: int, username: str, password: str,
             auth_raw = _run(client, AUTH_LOG_SCRIPT, timeout=timeout, stdin_text=password)
         except Exception:
             auth_raw = ""
+        try:
+            uuid_raw = _run(client, UUID_SCRIPT, timeout=timeout, stdin_text=password)
+        except Exception:
+            uuid_raw = ""
+        host_key = _host_key_fingerprint(client)
     finally:
         client.close()
 
@@ -309,6 +327,7 @@ def collect_vm_evidence(host: str, port: int, username: str, password: str,
     vm_self_times = [t + offset for t in (self_times or [])]
 
     ev = VMEvidence(hostname=parts.get("HOSTNAME", "").strip())
+    ev.vm_ids = _vm_ids(parts.get("MACHINE", ""), uuid_raw, host_key, ev.hostname)
     chunks = []
     bash = parts.get("BASH_HISTORY", "")
     zsh = _convert_zsh(parts.get("ZSH_HISTORY", ""))
@@ -334,9 +353,44 @@ def collect_vm_evidence(host: str, port: int, username: str, password: str,
         raise FetchError(
             "已连上虚拟机，但没有读到任何命令记录（命令历史、sudo 日志、软件安装记录都为空）。"
             "可能是实验还没做、终端没正常退出导致历史未写盘，或历史被清空。",
-            kind="empty",
+            kind="empty", vm_ids=ev.vm_ids,
         )
     return ev
+
+
+def _host_key_fingerprint(client: paramiko.SSHClient) -> str:
+    """SSH 主机密钥指纹（与 ssh-keygen -lf 显示的 SHA256 一致）。每台装好的 Ubuntu 首次启动时随机生成。"""
+    try:
+        key = client.get_transport().get_remote_server_key()
+        digest = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+        return "%s SHA256:%s" % (key.get_name(), digest)
+    except Exception:
+        return ""
+
+
+def _vm_ids(machine_raw: str, uuid_raw: str, host_key: str, hostname: str) -> dict:
+    ids: dict = {"machine_id": "", "host_key": host_key, "product_uuid": "", "macs": [],
+                 "root_fs": "", "hostname": hostname}
+    for line in (machine_raw or "").splitlines():
+        parts = line.strip().split("|")
+        if parts[0] == "MACHINE_ID" and len(parts) > 1:
+            ids["machine_id"] = parts[1].strip()
+        elif parts[0] == "MAC" and len(parts) > 2 and parts[2].strip() not in ("", "00:00:00:00:00:00"):
+            ids["macs"].append(parts[2].strip().lower())
+        elif parts[0] == "ROOT_FS" and len(parts) > 1:
+            ids["root_fs"] = parts[1].strip()
+    m = re.search(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", uuid_raw or "")
+    if m:
+        ids["product_uuid"] = m.group(0).lower()
+    ids["macs"] = sorted(set(ids["macs"]))
+    return ids
+
+
+def fetch_vm(host: str, port: int, username: str, password: str, timeout: int = 15,
+             self_times: list[float] | None = None) -> tuple[str, dict]:
+    """返回 (合并后的采集文本, 虚拟机身份信息)。"""
+    ev = collect_vm_evidence(host, port, username, password, timeout, self_times)
+    return ev.to_text(), ev.vm_ids
 
 
 def fetch_vm_log(host: str, port: int, username: str, password: str, timeout: int = 15,

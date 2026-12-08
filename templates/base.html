@@ -36,6 +36,7 @@
         <a href="{{ url_for('index') }}" class="{{ 'active' if ep in ('index', 'result') }}">{{ icon('upload') }}学生提交</a>
         {% if is_admin %}
           <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if ep in ('admin_dashboard', 'admin_submission') }}">{{ icon('grid') }}检测总览</a>
+          <a href="{{ url_for('admin_roster') }}" class="{{ 'active' if ep == 'admin_roster' }}">{{ icon('users') }}学生名单</a>
           <a href="{{ url_for('admin_settings') }}" class="{{ 'active' if ep == 'admin_settings' }}">{{ icon('settings') }}系统设置</a>
           <a href="{{ url_for('admin_logout') }}">{{ icon('logout') }}退出登录</a>
         {% else %}

@@ -38,6 +38,23 @@
 </div>
 {% endif %}
 
+{% if stats.shared %}
+<div class="notice notice-danger">
+  <span class="notice-ico">{{ icon('server') }}</span>
+  <span class="notice-tag">共用虚拟机</span>
+  <span class="notice-text">有 <b>{{ stats.shared }}</b> 名学生用了别的学号检测过的虚拟机，已拦截、未做 AI 检测；学生页面提示「怀疑使用他人虚拟机检测，请使用自己的设备」</span>
+  <a class="notice-link" href="#" id="showShared">只看这些学生 ›</a>
+</div>
+{% endif %}
+{% if not roster_size %}
+<div class="notice">
+  <span class="notice-ico">{{ icon('help') }}</span>
+  <span class="notice-tag">未导入名单</span>
+  <span class="notice-text">还没有导入学生名单，现在任何学号都能提交检测；导入后只有名单内学号与姓名一致的学生才能检测</span>
+  <a class="notice-link" href="{{ url_for('admin_roster') }}">去导入 ›</a>
+</div>
+{% endif %}
+
 {% if stats.appeals %}
 <div class="notice">
   <span class="notice-ico">{{ icon('bell') }}</span>
@@ -67,6 +84,7 @@
         <option>学生自主完成</option>
         <option>AI自动完成</option>
         <option>待老师复核</option>
+        <option>疑似他人虚拟机</option>
         <option value="__appeal">待复核申诉</option>
       </select>
       <label class="check-line" style="margin:0;white-space:nowrap"><input type="checkbox" id="latestOnly" checked><span>每人只看最新一次</span></label>
@@ -176,6 +194,8 @@
   if (sg) sg.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = 'AI自动完成'; latestOnly.checked = true; applyFilter(); refreshSel(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
   const sr = document.getElementById('showReview');
   if (sr) sr.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = '待老师复核'; latestOnly.checked = true; applyFilter(); refreshSel(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
+  const ss = document.getElementById('showShared');
+  if (ss) ss.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = '疑似他人虚拟机'; latestOnly.checked = true; applyFilter(); refreshSel(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
   const sa = document.getElementById('showAppeals');
   if (sa) sa.addEventListener('click', e => { e.preventDefault(); verdictFilter.value = '__appeal'; applyFilter(); document.getElementById('resultTable').scrollIntoView({behavior: 'smooth'}); });
 </script>

@@ -21,10 +21,15 @@
     </div>
     <div class="banner-actions">
       <a class="bbtn solid" href="{{ url_for('admin_export_zip', ids=sub.id) }}">{{ icon('download') }}导出该生结果与报告</a>
-      {% if sys_fb != '无法连接' %}<a class="bbtn" href="#teacher-review">{{ '修改复核结果' if t_fb else '人工复核' }}</a>{% endif %}
+      {% if sys_fb not in ('无法连接', '疑似他人虚拟机') %}<a class="bbtn" href="#teacher-review">{{ '修改复核结果' if t_fb else '人工复核' }}</a>{% endif %}
       <a class="bbtn" href="{{ url_for('admin_report', sid=sub.id) }}" target="_blank">查看检测报告</a>
       {% if sub.result_file_path %}<a class="bbtn" href="{{ url_for('admin_result_file', sid=sub.id) }}">下载实验结果</a>{% endif %}
-      {% if can_rejudge(sub) %}
+      {% if can_rejudge(sub) and sub.ai_level == '疑似使用他人虚拟机' %}
+      <form method="post" action="{{ url_for('admin_rejudge', sid=sub.id) }}" style="margin:0"
+            onsubmit="return confirm('确认这是该学生本人的虚拟机？\n放行后按规则做 AI 检测，之后该学号再用这台虚拟机提交不再拦截。');">
+        <button class="bbtn" type="submit">放行并检测</button>
+      </form>
+      {% elif can_rejudge(sub) %}
       <form method="post" action="{{ url_for('admin_rejudge', sid=sub.id) }}" style="margin:0"
             onsubmit="return confirm('用已保存的虚拟机采集记录，按最新规则重新判定？\n不会再登录学生虚拟机，原结论会被覆盖（判定依据里会注明原结论）。');">
         <button class="bbtn" type="submit">重新判定</button>
@@ -94,7 +99,19 @@
 
 <div class="grid-2">
   <div>
-    {% set can_review = sub.status == 'done' and system_feedback_of(sub) != '无法连接' %}
+    {% set owner = shared_vm_info(sub) %}
+    {% if owner %}
+    <section class="panel shared-panel">
+      <div class="panel-head"><div><h2>这台虚拟机属于其他学号</h2><p>学生只会看到「{{ sub.verdict_reason }}」，看不到下面的信息</p></div><span class="panel-ico">{{ icon('server') }}</span></div>
+      <dl class="info-grid">
+        <div><dt>虚拟机主人</dt><dd><a class="link" href="{{ url_for('admin_submission', sid=owner.owner_id) }}">{{ owner.owner_no }} {{ owner.owner_name }}</a></dd></div>
+        <div><dt>主人首次检测</dt><dd>{{ owner.owner_time }}</dd></div>
+        <div><dt>相同的身份特征</dt><dd>{{ owner.matched }}</dd></div>
+      </dl>
+      <p class="muted small" style="margin:12px 0 0">如果确认是本人的虚拟机（例如两人用同一个老师给的模板镜像，复制虚拟机时选了「我已移动」），点上方「放行并检测」。</p>
+    </section>
+    {% endif %}
+    {% set can_review = sub.status == 'done' and system_feedback_of(sub) not in ('无法连接', '疑似他人虚拟机') %}
     {% set review_first = can_review and ((system_feedback_of(sub) == '待老师复核' and not teacher_feedback_of(sub)) or (appeal and appeal.status == 'pending')) %}
     {% if review_first %}{{ teacher_review_panel() }}{% endif %}
     {% if dimensions %}
@@ -148,6 +165,25 @@
         <div><dt>提交时间</dt><dd>{{ sub.created_at }}</dd></div>
       </dl>
     </section>
+
+    {% if vm_ids %}
+    <section class="panel">
+      <div class="panel-head"><div><h2>虚拟机身份特征</h2><p>≥2 项相同视为同一台虚拟机</p></div><span class="panel-ico">{{ icon('target') }}</span></div>
+      <dl class="info-grid vm-ids" style="grid-template-columns:1fr">
+        <div><dt>BIOS UUID</dt><dd class="mono">{{ vm_ids.product_uuid or '未读到（需 sudo）' }}</dd></div>
+        <div><dt>machine-id</dt><dd class="mono">{{ vm_ids.machine_id or '—' }}</dd></div>
+        <div><dt>SSH 主机密钥</dt><dd class="mono">{{ vm_ids.host_key or '—' }}</dd></div>
+        <div><dt>网卡 MAC</dt><dd class="mono">{{ (vm_ids.macs or ['—'])|join(', ') }}</dd></div>
+        <div><dt>主机名</dt><dd class="mono">{{ vm_ids.hostname or '—' }}</dd></div>
+      </dl>
+      {% if same_vm %}
+      <p style="margin:12px 0 6px"><b>用同一台虚拟机提交过的其他学号</b></p>
+      <ul class="evidence">
+        {% for s in same_vm %}<li><a class="link" href="{{ url_for('admin_submission', sid=s.id) }}">#{{ s.id }}</a> {{ s.student_no }} {{ s.student_name }} · {{ s.created_at[5:16] }} · <span class="badge {{ feedback_class(feedback_of(s)) }}">{{ feedback_of(s) or '检测中' }}</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% endif %}
 
     <section class="panel">
       <div class="panel-head"><div><h2>检测次数</h2><p>提交一次算一次，连接失败、系统异常不算</p></div><span class="panel-ico">{{ icon('target') }}</span></div>

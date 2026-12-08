@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon %}
+{% block title %}学生名单 · 实验 AI 代做检测系统{% endblock %}
+{% block crumb %}<span>老师</span><span class="sep">›</span><b>学生名单</b>{% endblock %}
+{% block content %}
+<section class="result-top">
+  <div>
+    <span class="eyebrow">学生名单</span>
+    <h1>{% if roster %}名单内 {{ roster|length }} 名学生，{{ submitted }} 名已提交{% else %}还没有导入学生名单{% endif %}</h1>
+    <p class="muted">{% if roster %}只有名单内<b>学号与姓名都一致</b>的学生才能提交检测；对不上的会提示「学号或姓名不在本课程学生名单中」（不会透露名单上的姓名）。{% else %}现在任何学号都能提交检测。导入名单后，只有名单内学号与姓名一致的学生才能检测。{% endif %}</p>
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('admin_dashboard') }}">← 返回总览</a>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>导入名单</h2></div>
+    <form method="post" action="{{ url_for('admin_roster_import') }}" enctype="multipart/form-data" class="form">
+      <label>名单文件（.xlsx / .csv / .txt）
+        <input type="file" name="roster_file" accept=".xlsx,.xlsm,.csv,.txt">
+      </label>
+      <label>或者直接粘贴（每行一个学生：学号 姓名 [班级]，用空格、逗号或 Tab 分隔，可以直接从 Excel 复制）
+        <textarea name="roster_text" rows="6" placeholder="2023010101 张三 计算机2301&#10;2023010102 李四 计算机2301"></textarea>
+      </label>
+      <div class="form-row">
+        <label class="check-line" style="margin:0"><input type="radio" name="mode" value="replace" checked><span>替换现有名单</span></label>
+        <label class="check-line" style="margin:0"><input type="radio" name="mode" value="append"><span>追加 / 更新到现有名单</span></label>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="btn btn-primary" type="submit">{{ icon('upload') }}导入</button>
+        <a class="btn btn-ghost" href="{{ url_for('admin_roster_template') }}">{{ icon('download') }}下载名单模板</a>
+      </div>
+      <p class="muted small" style="margin:0">有「学号」「姓名」表头时按表头取列（可选「班级」列）；没有表头就当第 1 列是学号、第 2 列是姓名。比较姓名时忽略空格。</p>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>名单外的提交</h2></div>
+    {% if not roster %}
+    <p class="muted" style="margin:0">导入名单后，这里会列出学号不在名单、或姓名与名单对不上的提交（例如导入名单之前提交的）。</p>
+    {% elif outside %}
+    <p class="muted small" style="margin:0 0 10px">这些学号不在名单里，或填的姓名与名单不一致（每个学号只列最新一次）：</p>
+    <ul class="evidence">
+      {% for s in outside %}<li><a class="link" href="{{ url_for('admin_submission', sid=s.id) }}">#{{ s.id }}</a> <span class="mono">{{ s.student_no }}</span> {{ s.student_name }} · {{ s.created_at[5:16] }}{% set rn = (roster|selectattr('student_no', 'equalto', s.student_no)|first) %}{% if rn %} · <span class="muted">名单姓名：{{ rn.student_name }}</span>{% else %} · <span class="muted">学号不在名单</span>{% endif %}</li>{% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted" style="margin:0">没有名单外的提交。</p>
+    {% endif %}
+    {% if roster %}
+    <form method="post" action="{{ url_for('admin_roster_clear') }}" style="margin-top:18px"
+          onsubmit="return confirm('清空整个学生名单？清空后任何学号都能提交检测（已有的检测记录不受影响）。');">
+      <button class="btn btn-ghost" type="submit">清空名单</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+
+{% if roster %}
+<section class="panel">
+  <div class="panel-head" style="align-items:center">
+    <div><h2>名单（{{ roster|length }} 人）</h2><p>状态为该生最新一次提交的反馈状态</p></div>
+    <div class="toolbar">
+      <label class="check-line" style="margin:0;white-space:nowrap"><input type="checkbox" id="notSubmitted"><span>只看未提交</span></label>
+      <input class="search" id="rosterSearch" type="search" placeholder="搜索学号 / 姓名 / 班级" style="width:220px">
+    </div>
+  </div>
+  <div class="table-wrap" style="margin:0 -26px -24px">
+    <table class="table" id="rosterTable">
+      <thead><tr><th>学号</th><th>姓名</th><th>班级</th><th>最新状态</th><th>提交时间</th><th class="act">操作</th></tr></thead>
+      <tbody>
+        {% for r in roster %}
+        {% set s = latest.get(r.student_no) %}
+        <tr data-search="{{ r.student_no }} {{ r.student_name }} {{ r.class_name }}" data-submitted="{{ '1' if s else '' }}">
+          <td class="mono">{{ r.student_no }}</td>
+          <td>{{ r.student_name }}</td>
+          <td class="muted">{{ r.class_name or '—' }}</td>
+          <td>
+            {% if not s %}<span class="muted">未提交</span>
+            {% elif s.status in ('queued', 'running') %}<span class="status status-running">检测中</span>
+            {% elif s.status == 'failed' %}<span class="status status-failed">系统异常</span>
+            {% else %}{% set fb = feedback_of(s) %}<span class="badge {{ feedback_class(fb) }}">{{ fb }}</span>{% endif %}
+          </td>
+          <td class="muted">{{ s.created_at[5:16] if s else '—' }}</td>
+          <td class="act" style="white-space:nowrap">
+            {% if s %}<a class="link" href="{{ url_for('admin_submission', sid=s.id) }}">详情 →</a>{% endif %}
+            <form method="post" action="{{ url_for('admin_roster_delete') }}" style="display:inline;margin:0 0 0 10px"
+                  onsubmit="return confirm('从名单中移除 {{ r.student_no }} {{ r.student_name }}？移除后该生不能再提交检测。');">
+              <input type="hidden" name="student_no" value="{{ r.student_no }}">
+              <button class="link-btn" type="submit">移除</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  const rs = document.getElementById('rosterSearch'), ns = document.getElementById('notSubmitted');
+  function filterRoster() {
+    const q = (rs.value || '').trim().toLowerCase();
+    document.querySelectorAll('#rosterTable tbody tr').forEach(tr => {
+      const okQ = !q || tr.dataset.search.toLowerCase().includes(q);
+      const okS = !ns.checked || !tr.dataset.submitted;
+      tr.style.display = okQ && okS ? '' : 'none';
+    });
+  }
+  if (rs) { rs.addEventListener('input', filterRoster); ns.addEventListener('change', filterRoster); }
+</script>
+{% endblock %}

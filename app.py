@@ -41,6 +41,7 @@ import analyzer
 import db
 import llm_client
 import log_fetcher
+import vm_identity
 
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_DIR = BASE_DIR / "sample_logs"
@@ -67,12 +68,12 @@ except Exception:
 db.init_db()
 app.jinja_env.globals["verdict_class"] = lambda v: {
     "是AI生成": "badge-heavy", "不是AI生成": "badge-human",
-    "无法判定": "badge-light", "无法链接虚拟机": "badge-noconn",
+    "无法判定": "badge-light", "无法链接虚拟机": "badge-noconn", "疑似使用他人虚拟机": "badge-shared",
 }.get(v or "", "badge-noconn")
 app.jinja_env.globals["can_rejudge"] = lambda row: can_rejudge(row)
 app.jinja_env.globals["verdict_tone"] = lambda v: {
     "是AI生成": "v-ai", "不是AI生成": "v-human",
-    "无法判定": "v-unknown", "无法链接虚拟机": "v-noconn",
+    "无法判定": "v-unknown", "无法链接虚拟机": "v-noconn", "疑似使用他人虚拟机": "v-shared",
 }.get(v or "", "v-noconn")
 
 def system_feedback_of(row) -> str:
@@ -104,18 +105,40 @@ app.jinja_env.globals["TEACHER_FEEDBACKS"] = TEACHER_FEEDBACKS
 app.jinja_env.globals["feedback_class"] = lambda f: {
     analyzer.FB_AUTO: "badge-agent", analyzer.FB_ASSIST: "badge-heavy",
     analyzer.FB_SELF: "badge-human", analyzer.FB_REVIEW: "badge-light",
-    analyzer.FB_NOCONN: "badge-noconn",
+    analyzer.FB_NOCONN: "badge-noconn", analyzer.FB_SHARED: "badge-shared",
 }.get(f or "", "badge-noconn")
 app.jinja_env.globals["feedback_tone"] = lambda f: {
     analyzer.FB_AUTO: "v-ai", analyzer.FB_ASSIST: "v-ai", analyzer.FB_SELF: "v-human",
-    analyzer.FB_REVIEW: "v-unknown", analyzer.FB_NOCONN: "v-noconn",
+    analyzer.FB_REVIEW: "v-unknown", analyzer.FB_NOCONN: "v-noconn", analyzer.FB_SHARED: "v-shared",
 }.get(f or "", "v-noconn")
 executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="analysis")
 
 
+def shared_vm_info(row) -> dict:
+    """疑似使用他人虚拟机时，这台虚拟机的主人信息（只给老师看）；其他情况返回 {}。"""
+    if row["ai_level"] != analyzer.VERDICT_SHARED or not row["metrics"]:
+        return {}
+    try:
+        return (json.loads(row["metrics"]) or {}).get("shared_vm") or {}
+    except ValueError:
+        return {}
+
+
+def shared_owner_text(row) -> str:
+    info = shared_vm_info(row)
+    if not info:
+        return ""
+    return "【虚拟机主人】%s %s（%s 首次用这台虚拟机检测；相同特征：%s）" % (
+        info.get("owner_no", ""), info.get("owner_name", ""), info.get("owner_time", ""), info.get("matched", ""))
+
+
+app.jinja_env.globals["shared_vm_info"] = shared_vm_info
+
+
 def is_counted(row) -> bool:
-    """这条提交是否计入检测次数（连接虚拟机失败、系统异常不算）。"""
-    return row["status"] in ("queued", "running", "done") and (row["ai_level"] or "") != analyzer.VERDICT_NOCONN
+    """这条提交是否计入检测次数（连接虚拟机失败、疑似使用他人虚拟机、系统异常不算）。"""
+    return row["status"] in ("queued", "running", "done") and \
+        (row["ai_level"] or "") not in (analyzer.VERDICT_NOCONN, analyzer.VERDICT_SHARED)
 
 
 def attempt_numbers(rows) -> dict[int, int]:
@@ -221,7 +244,8 @@ def output_result(submission_id: int) -> None:
         row["ai_level"] or "", row["ai_mode"] or "",
         row["ai_score"] if row["ai_score"] is not None else "",
         row["verdict_reason"] or "", row["result_file_name"] or "",
-        " | ".join(evidence) if row["ai_level"] != analyzer.VERDICT_NOCONN else (row["log_error"] or ""),
+        " | ".join(evidence + ([shared_owner_text(row)] if shared_owner_text(row) else []))
+        if row["ai_level"] != analyzer.VERDICT_NOCONN else (row["log_error"] or ""),
     ]
     with _csv_lock:
         _migrate_csv()
@@ -343,6 +367,44 @@ def _judge_and_save(conn, submission_id: int, started: float, log_text: str, vm_
     )
 
 
+_vm_lock = threading.Lock()
+
+
+def _check_shared_vm(conn, row, vm_ids: dict, started: float, log_text: str) -> bool:
+    """记录这次检测的虚拟机身份；这台虚拟机已归属其他学号时，判为「疑似使用他人虚拟机」并返回 True。
+
+    加锁保证两个学号同时用同一台虚拟机提交时，只有先登记的那个算主人。
+    """
+    if not vm_ids:
+        return False
+    with _vm_lock:
+        prior = conn.execute(
+            "SELECT id, student_no, student_name, created_at, ai_level, vm_ids FROM submissions "
+            "WHERE id != ? AND vm_ids != '' AND status IN ('running','done') ORDER BY id",
+            (row["id"],),
+        ).fetchall()
+        owner, keys = vm_identity.find_owner(prior, row["student_no"], vm_ids, analyzer.VERDICT_SHARED)
+        conn.execute("UPDATE submissions SET vm_ids=? WHERE id=?",
+                     (json.dumps(vm_ids, ensure_ascii=False), row["id"]))
+        conn.commit()
+    if owner is None:
+        return False
+    # 学生能看到 evidence，这里不写主人是谁；主人信息只放 metrics，老师在详情页看
+    _save_verdict(
+        conn, row["id"], started, verdict=analyzer.VERDICT_SHARED,
+        reason=analyzer.SHARED_VM_MESSAGE, log_text=log_text,
+        evidence=[analyzer.SHARED_VM_MESSAGE,
+                  "这台虚拟机已被其他学号用于检测（相同特征：%s），本次未做 AI 检测，也不计入检测次数"
+                  % vm_identity.describe(keys)],
+        metrics={"shared_vm": {
+            "owner_id": owner["id"], "owner_no": owner["student_no"],
+            "owner_name": owner["student_name"], "owner_time": owner["created_at"],
+            "matched": vm_identity.describe(keys),
+        }},
+    )
+    return True
+
+
 def run_analysis(submission_id: int) -> None:
     started = time.time()
     conn = db.connect()
@@ -370,12 +432,18 @@ def run_analysis(submission_id: int) -> None:
                 log_text = row["uploaded_log"] or ""
             else:
                 password = db.decrypt_text(row["ssh_password_enc"])
-                log_text = log_fetcher.fetch_vm_log(
+                log_text, vm_ids = log_fetcher.fetch_vm(
                     row["host_ip"], row["ssh_port"], row["ssh_user"], password,
                     self_times=_previous_check_times(conn, row),
                 )
                 vm_checked = True
+                if _check_shared_vm(conn, row, vm_ids, started, log_text):
+                    output_result(submission_id)
+                    return
         except log_fetcher.FetchError as exc:
+            if exc.vm_ids and _check_shared_vm(conn, row, exc.vm_ids, started, ""):
+                output_result(submission_id)
+                return
             if exc.kind == "connect":
                 _save_verdict(conn, submission_id, started, verdict=analyzer.VERDICT_NOCONN,
                               reason=str(exc), log_error=str(exc),
@@ -423,9 +491,15 @@ def rejudge(submission_id: int) -> None:
         row = conn.execute("SELECT * FROM submissions WHERE id=?", (submission_id,)).fetchone()
         if not row or not (row["log_text"] or "").strip():
             return
-        note = "【重新判定】%s 老师按最新规则重新判定（原结论：%s%s）" % (
-            now_str(), row["ai_level"] or "—",
-            "，AI 参与方式：%s" % row["ai_mode"] if row["ai_mode"] else "")
+        if row["ai_level"] == analyzer.VERDICT_SHARED:
+            owner = (json.loads(row["metrics"] or "{}") or {}).get("shared_vm") or {}
+            note = "【老师放行】%s 老师确认这是本人的虚拟机（原判定：疑似使用 %s %s 的虚拟机），按规则做 AI 检测；" \
+                   "之后本学号再用这台虚拟机提交不再拦截" % (
+                       now_str(), owner.get("owner_no", "—"), owner.get("owner_name", ""))
+        else:
+            note = "【重新判定】%s 老师按最新规则重新判定（原结论：%s%s）" % (
+                now_str(), row["ai_level"] or "—",
+                "，AI 参与方式：%s" % row["ai_mode"] if row["ai_mode"] else "")
         conn.execute("UPDATE submissions SET status='running', stage='rules' WHERE id=?", (submission_id,))
         conn.commit()
         try:
@@ -515,6 +589,14 @@ def submit():
             if not result_bytes:
                 errors.append("实验结果文件是空的")
 
+    # 学生名单：导入了名单时，只有名单内学号 + 姓名一致的才能检测（提示里不透露名单上的姓名）
+    if student_no and student_name:
+        with db.closing(db.connect()) as conn:
+            if db.roster_count(conn):
+                member = db.roster_lookup(conn, student_no)
+                if not member or db.normalize_name(member["student_name"]) != db.normalize_name(student_name):
+                    errors.insert(0, "学号或姓名不在本课程学生名单中，不能检测。请检查学号、姓名是否填写正确（与教务名单一致）；确认无误仍提示的请联系老师。")
+
     if errors:
         for err in errors:
             flash(err, "error")
@@ -596,7 +678,7 @@ def result(token):
         attempts = db.attempt_info(conn, row["student_no"])
         nth = conn.execute(
             "SELECT COUNT(*) FROM submissions WHERE student_no=? AND id<=? AND " + db.COUNTED_SQL,
-            (row["student_no"], row["id"], analyzer.VERDICT_NOCONN),
+            (row["student_no"], row["id"]),
         ).fetchone()[0] if is_counted(row) else None
         latest = conn.execute("SELECT MAX(id) FROM submissions WHERE student_no=?",
                               (row["student_no"],)).fetchone()[0]
@@ -689,10 +771,11 @@ def admin_dashboard():
         latest[r["student_no"]] = max(latest.get(r["student_no"], 0), r["id"])
     latest_ids = set(latest.values())
     stats = {"total": len(rows), "students": len(latest), "finished": 0, "appeals": 0,
-             "auto": 0, "assist": 0, "self": 0, "review": 0, "noconn": 0, "partial": 0, "suspect": 0}
+             "auto": 0, "assist": 0, "self": 0, "review": 0, "noconn": 0, "shared": 0,
+             "partial": 0, "suspect": 0}
     key = {
         analyzer.FB_AUTO: "auto", analyzer.FB_ASSIST: "assist", analyzer.FB_SELF: "self",
-        analyzer.FB_REVIEW: "review", analyzer.FB_NOCONN: "noconn",
+        analyzer.FB_REVIEW: "review", analyzer.FB_NOCONN: "noconn", analyzer.FB_SHARED: "shared",
     }
     for r in rows:
         if r["id"] in latest_ids and r["status"] == "done":
@@ -707,7 +790,9 @@ def admin_dashboard():
     with db.closing(db.connect()) as conn:
         quotas = {q["student_no"]: q["max_attempts"]
                   for q in conn.execute("SELECT student_no, max_attempts FROM student_quota")}
+        roster_size = db.roster_count(conn)
     return render_template("admin_dashboard.html", rows=rows, stats=stats, latest_ids=latest_ids,
+                           roster_size=roster_size,
                            nth=attempt_numbers(rows), quotas=quotas,
                            default_attempts=db.get_default_attempts())
 
@@ -727,6 +812,13 @@ def admin_submission(sid):
         history = conn.execute(
             "SELECT * FROM submissions WHERE student_no=? ORDER BY id", (row["student_no"],)
         ).fetchall()
+        vm_ids = vm_identity.load(row["vm_ids"])
+        same_vm = [
+            r for r in conn.execute(
+                "SELECT * FROM submissions WHERE student_no != ? AND vm_ids != '' ORDER BY id",
+                (row["student_no"],))
+            if vm_ids and vm_identity.is_same_vm(vm_ids, vm_identity.load(r["vm_ids"]))
+        ]
     return render_template(
         "admin_detail.html",
         sub=row,
@@ -738,7 +830,171 @@ def admin_submission(sid):
         history=history,
         nth=attempt_numbers(history),
         default_attempts=db.get_default_attempts(),
+        vm_ids=vm_ids,
+        same_vm=same_vm,
     )
+
+
+# ---------------- 学生名单 ----------------
+
+ROSTER_NO_RE = re.compile(r"^[A-Za-z0-9_-]{2,32}$")
+
+
+def _cell_text(value) -> str:
+    """Excel 单元格转文本：学号存成数字时去掉 .0，科学计数法也还原成整数。"""
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return "".join(str(value).split()) if not isinstance(value, str) else value.strip()
+
+
+def _table_rows(filename: str, raw: bytes, text: str) -> list[list[str]]:
+    """把上传的 xlsx / csv / txt，或粘贴的文字，统一成二维文本表格。"""
+    if filename.lower().endswith((".xlsx", ".xlsm")):
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        ws = wb.worksheets[0]
+        rows = [[_cell_text(v) for v in row] for row in ws.iter_rows(values_only=True)]
+        wb.close()
+        return rows
+    if raw:
+        for enc in ("utf-8-sig", "gbk"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+    rows = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = re.split(r"\s*[,，\t;；]\s*", line) if re.search(r"[,，\t;；]", line) else line.split()
+        rows.append([p.strip().strip('"') for p in parts])
+    return rows
+
+
+def parse_roster(rows: list[list[str]]) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """从表格里找出 (学号, 姓名, 班级)。有「学号」「姓名」表头就按表头取列，没有就当第 1 列学号、第 2 列姓名。"""
+    no_col, name_col, cls_col, start = 0, 1, None, 0
+    for i, row in enumerate(rows[:10]):
+        cells = [c.replace(" ", "") for c in row]
+        nos = [j for j, c in enumerate(cells) if c in ("学号", "学生学号", "学籍号")]
+        names = [j for j, c in enumerate(cells) if c in ("姓名", "学生姓名", "名字")]
+        if nos and names:
+            no_col, name_col, start = nos[0], names[0], i + 1
+            cls = [j for j, c in enumerate(cells) if c in ("班级", "行政班", "教学班", "专业班级")]
+            cls_col = cls[0] if cls else None
+            break
+    found: dict[str, tuple[str, str, str]] = {}
+    bad = []
+    for row in rows[start:]:
+        if len(row) <= max(no_col, name_col):
+            if any(row):
+                bad.append(" ".join(row))
+            continue
+        no, name = row[no_col].strip(), "".join(row[name_col].split())
+        if not no and not name:
+            continue
+        if not ROSTER_NO_RE.fullmatch(no) or not name:
+            bad.append(" ".join(c for c in row if c))
+            continue
+        cls = row[cls_col].strip() if cls_col is not None and len(row) > cls_col else ""
+        found[no] = (no, name, cls)
+    return list(found.values()), bad
+
+
+@app.route("/admin/roster")
+@admin_required
+def admin_roster():
+    with db.closing(db.connect()) as conn:
+        roster = conn.execute("SELECT * FROM roster ORDER BY class_name, student_no").fetchall()
+        subs = conn.execute("SELECT * FROM submissions ORDER BY id").fetchall()
+    latest = {}
+    for s in subs:
+        latest[s["student_no"]] = s
+    names = {r["student_no"]: r["student_name"] for r in roster}
+    # 名单外的提交（导入名单前提交的，或学号/姓名对不上的），每个学号只列最新一次
+    outside = [s for no, s in latest.items()
+               if roster and (no not in names or db.normalize_name(names[no]) != db.normalize_name(s["student_name"]))]
+    submitted = sum(1 for r in roster if r["student_no"] in latest)
+    return render_template("admin_roster.html", roster=roster, latest=latest, outside=outside,
+                           submitted=submitted)
+
+
+@app.route("/admin/roster/import", methods=["POST"])
+@admin_required
+def admin_roster_import():
+    file = request.files.get("roster_file")
+    filename, raw = "", b""
+    if file and file.filename:
+        filename = file.filename
+        raw = file.read()
+        if len(raw) > 5 * 1024 * 1024:
+            flash("名单文件不能超过 5MB。", "error")
+            return redirect(url_for("admin_roster"))
+        if not filename.lower().endswith((".xlsx", ".xlsm", ".csv", ".txt")):
+            flash("名单文件只支持 .xlsx / .csv / .txt（旧版 .xls 请在 Excel 里另存为 .xlsx）。", "error")
+            return redirect(url_for("admin_roster"))
+    text = request.form.get("roster_text") or ""
+    if not raw and not text.strip():
+        flash("请上传名单文件，或把名单粘贴到文本框里。", "error")
+        return redirect(url_for("admin_roster"))
+    try:
+        rows, bad = parse_roster(_table_rows(filename, raw, text))
+    except Exception as exc:
+        flash("名单文件读取失败：%s" % exc, "error")
+        return redirect(url_for("admin_roster"))
+    if not rows:
+        flash("没有从名单里识别出学号和姓名。请确认有「学号」「姓名」两列（或第 1 列学号、第 2 列姓名）。", "error")
+        return redirect(url_for("admin_roster"))
+    append = request.form.get("mode") == "append"
+    n = db.replace_roster(rows, append=append)
+    msg = "已%s %d 名学生。" % ("追加/更新" if append else "导入名单，共", n)
+    if bad:
+        msg += "有 %d 行无法识别已跳过（如：%s）。" % (len(bad), "；".join(bad[:3])[:120])
+    flash(msg, "ok")
+    return redirect(url_for("admin_roster"))
+
+
+@app.route("/admin/roster/clear", methods=["POST"])
+@admin_required
+def admin_roster_clear():
+    db.replace_roster([], append=False)
+    flash("已清空学生名单：现在任何学号都能提交检测。", "ok")
+    return redirect(url_for("admin_roster"))
+
+
+@app.route("/admin/roster/delete", methods=["POST"])
+@admin_required
+def admin_roster_delete():
+    student_no = (request.form.get("student_no") or "").strip()
+    with db.closing(db.connect()) as conn:
+        conn.execute("DELETE FROM roster WHERE student_no=?", (student_no,))
+        conn.commit()
+    flash("已从名单中移除学号 %s。" % student_no, "ok")
+    return redirect(url_for("admin_roster"))
+
+
+@app.route("/admin/roster/template")
+@admin_required
+def admin_roster_template():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "学生名单"
+    ws.append(["学号", "姓名", "班级"])
+    ws.append(["2023010101", "张三", "计算机2301"])
+    ws.append(["2023010102", "李四", "计算机2301"])
+    for col, width in zip("ABC", (16, 12, 16)):
+        ws.column_dimensions[col].width = width
+    for cell in ws["A"]:
+        cell.number_format = "@"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name="学生名单模板.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/admin/student_attempts", methods=["POST"])
@@ -777,6 +1033,9 @@ def admin_rejudge(sid):
         abort(404)
     if not can_rejudge(row):
         flash("这条提交没有虚拟机采集记录（或还在检测中），无法重新判定；连不上虚拟机的请让学生重新提交。", "error")
+    elif row["ai_level"] == analyzer.VERDICT_SHARED:
+        executor.submit(rejudge, sid)
+        flash("已放行：按本人的虚拟机做 AI 检测（不会再登录虚拟机），之后该学号再用这台虚拟机提交不再拦截。稍后刷新查看结果。", "ok")
     else:
         executor.submit(rejudge, sid)
         flash("已开始按最新规则重新判定（不会再登录虚拟机），通常几秒内完成，稍后刷新页面查看。", "ok")
@@ -790,10 +1049,12 @@ def admin_rejudge_many():
     if not ids:
         flash("请先勾选要重新判定的学生。", "error")
         return redirect(url_for("admin_dashboard"))
-    ok, skipped = 0, 0
+    ok, skipped, shared = 0, 0, 0
     for sid in ids:
         row = get_submission(sid=sid)
-        if row and can_rejudge(row):
+        if row and row["ai_level"] == analyzer.VERDICT_SHARED:
+            shared += 1   # 疑似他人虚拟机要老师在详情页逐个确认放行，批量操作不放行
+        elif row and can_rejudge(row):
             executor.submit(rejudge, sid)
             ok += 1
         else:
@@ -801,6 +1062,8 @@ def admin_rejudge_many():
     msg = "已开始重新判定 %d 名学生，稍后刷新查看结果。" % ok
     if skipped:
         msg += "另有 %d 名没有采集记录（如连不上虚拟机）或还在检测中，已跳过。" % skipped
+    if shared:
+        msg += "%d 名疑似使用他人虚拟机，需在详情页逐个确认放行，已跳过。" % shared
     flash(msg, "ok" if ok else "error")
     return redirect(url_for("admin_dashboard"))
 
@@ -816,6 +1079,9 @@ def admin_teacher_review(sid):
     back = url_for("admin_submission", sid=sid) + "#teacher-review"
     if row["status"] != "done" or system_feedback_of(row) == analyzer.FB_NOCONN:
         flash("这条提交没有完成检测（或连不上虚拟机），无法人工复核。", "error")
+        return redirect(back)
+    if system_feedback_of(row) == analyzer.FB_SHARED:
+        flash("这条提交疑似使用他人虚拟机，没有做 AI 检测；确认是本人的虚拟机请先点「放行并检测」。", "error")
         return redirect(back)
     final = (request.form.get("teacher_feedback") or "").strip()
     note = (request.form.get("teacher_note") or "").strip()[:500]
@@ -966,12 +1232,14 @@ def build_summary_xlsx(rows) -> bytes:
 
     fills = {
         analyzer.FB_ASSIST: "F8CBAD", analyzer.FB_SELF: "C6EFCE",
-        analyzer.FB_REVIEW: "FFEB9C", analyzer.FB_NOCONN: "D9D9D9",
+        analyzer.FB_REVIEW: "FFEB9C", analyzer.FB_NOCONN: "D9D9D9", analyzer.FB_SHARED: "D9C3E9",
     }
     for r in rows:
         if r["status"] == "done":
             verdict = r["ai_level"] or "-"
             evidence = "\n".join(json.loads(r["evidence"])) if r["evidence"] else ""
+            if shared_owner_text(r):
+                evidence += "\n" + shared_owner_text(r)
         elif r["status"] == "failed":
             verdict = "检测失败"
             evidence = r["log_error"] or ""

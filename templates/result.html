@@ -73,9 +73,9 @@
       </div>
       <div class="banner-actions">
         {% if is_latest and attempts.remaining > 0 %}
-        <a class="bbtn{{ ' solid' if fb == '无法连接' }}" href="{{ url_for('index') }}#form">{{ icon('play') }}{{ '检查后重新提交' if fb == '无法连接' else '重新检测（还剩 %d 次）' % attempts.remaining }}</a>
+        <a class="bbtn{{ ' solid' if fb in ('无法连接', '疑似他人虚拟机') }}" href="{{ url_for('index') }}#form">{{ icon('play') }}{% if fb == '无法连接' %}检查后重新提交{% elif fb == '疑似他人虚拟机' %}用自己的虚拟机重新提交{% else %}重新检测（还剩 {{ attempts.remaining }} 次）{% endif %}</a>
         {% endif %}
-        {% if fb != '无法连接' and not appeal %}<a class="bbtn" href="#appeal">对结果有异议？写给老师</a>{% endif %}
+        {% if fb not in ('无法连接', '疑似他人虚拟机') and not appeal %}<a class="bbtn" href="#appeal">对结果有异议？写给老师</a>{% endif %}
       </div>
     </div>
     {% if data.confidence is not none %}
@@ -91,6 +91,7 @@
     <span class="notice-text">
       {% if teacher_feedback_of(sub) %}<b>老师已人工复核</b>（{{ sub.teacher_reviewed_at }}），最终结果为「{{ fb }}」{% if system_feedback_of(sub) != fb %}，系统原判定为「{{ system_feedback_of(sub) }}」{% endif %}。{% if sub.teacher_note %}老师意见：{{ sub.teacher_note }}{% endif %}
       {% elif fb == '无法连接' %}这次连不上虚拟机，<b>不扣检测次数</b>。请检查：虚拟机已开机、已开启 SSH；填的是本地电脑的 10 网段 IP 和映射端口（参考实验四第 4 小任务）；账号密码正确，然后重新提交。
+      {% elif fb == '疑似他人虚拟机' %}<b>怀疑使用他人虚拟机检测，请使用自己的设备。</b>这台虚拟机已经被其他同学用来检测过，本次没有做 AI 检测，<b>不扣检测次数</b>。请在自己的电脑上开自己的虚拟机重新提交；如果这确实是你自己的虚拟机，请当面联系老师确认。
       {% elif fb == '学生自主完成' %}各项检测均未发现 AI 参与，判定为你自主完成，不需要再做什么，可以截图保存本页。
       {% elif fb == 'AI辅助完成' %}操作是你在终端里完成的，但系统发现命令来自 AI（成段复制粘贴、向 AI 求助等迹象），老师会结合实验结果复核。如果确实是你自己完成的，请在下面提交申诉。
       {% elif fb == 'AI自动完成' %}系统发现命令不是在终端里输入的，而是由 AI 通过命令行接口直接下发到虚拟机执行的，老师会结合实验结果复核。如有异议请在下面提交申诉。
@@ -101,7 +102,7 @@
   <div class="notice">
     <span class="notice-ico">{{ icon('target') }}</span>
     <span class="notice-tag">检测次数</span>
-    <span class="notice-text">每人共 <b>{{ attempts.limit }}</b> 次检测机会，已用 <b>{{ attempts.used }}</b> 次，还剩 <b>{{ attempts.remaining }}</b> 次（连接虚拟机失败不计次数）。{% if not is_latest %}这不是你最新的一次提交。{% endif %}</span>
+    <span class="notice-text">每人共 <b>{{ attempts.limit }}</b> 次检测机会，已用 <b>{{ attempts.used }}</b> 次，还剩 <b>{{ attempts.remaining }}</b> 次（连接虚拟机失败、疑似他人虚拟机不计次数）。{% if not is_latest %}这不是你最新的一次提交。{% endif %}</span>
   </div>
 
   {% if data.dimensions %}
@@ -134,7 +135,7 @@
     </div>
   </details>
 
-  {% if fb != '无法连接' %}
+  {% if fb not in ('无法连接', '疑似他人虚拟机') %}
   <section class="panel appeal-card" id="appeal">
     {% if appeal %}
     <div class="panel-head">

@@ -24,6 +24,7 @@
   --human: #15803d;   --human-bg: #eefaf2;  --human-line: #bfe6cc;
   --unknown: #b45309; --unknown-bg: #fdf7ec;--unknown-line: #f1d7a6;
   --noconn: #4b5563;  --noconn-bg: #f3f4f6; --noconn-line: #d1d5db;
+  --shared: #6d28d9;  --shared-bg: #f3e8ff; --shared-line: #d8b4fe;
 
   --radius: 16px;
   --radius-sm: 8px;
@@ -235,6 +236,7 @@ input:focus, select:focus, textarea:focus {
 .badge-human  { background: var(--human-bg); color: var(--human); border-color: var(--human-line); }
 .badge-light  { background: var(--unknown-bg); color: var(--unknown); border-color: var(--unknown-line); }
 .badge-noconn { background: var(--noconn-bg); color: var(--noconn); border-color: var(--noconn-line); }
+.badge-shared { background: var(--shared-bg); color: var(--shared); border-color: var(--shared-line); }
 .badge-agent  { background: var(--ai); color: #fff; border-color: var(--ai); }
 .status { font-size: 14px; font-weight: 500; padding: 2px 8px; border-radius: 4px; }
 .status-done { background: #f3f4f6; color: var(--ink-2); }
@@ -272,12 +274,14 @@ input:focus, select:focus, textarea:focus {
 .verdict-card.v-human   { border-left-color: var(--human); }
 .verdict-card.v-unknown { border-left-color: var(--unknown); }
 .verdict-card.v-noconn  { border-left-color: var(--noconn); }
+.verdict-card.v-shared  { border-left-color: var(--shared); }
 .verdict-label { font-size: 14px; color: var(--muted); margin-bottom: 4px; }
 .verdict-title { font-size: 34px; font-weight: 700; line-height: 1.25; margin: 0 0 8px; }
 .v-ai .verdict-title { color: var(--ai); }
 .v-human .verdict-title { color: var(--human); }
 .v-unknown .verdict-title { color: var(--unknown); }
 .v-noconn .verdict-title { color: var(--noconn); }
+.v-shared .verdict-title { color: var(--shared); }
 .verdict-reason { margin: 0; color: var(--ink-2); font-size: 16px; }
 .verdict-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; font-size: 14px; color: var(--muted); }
 .verdict-meta b { color: var(--ink-2); font-weight: 500; }
@@ -364,6 +368,7 @@ input:focus, select:focus, textarea:focus {
 .stat-human::before  { background: var(--human); }   .stat-human b  { color: var(--human); }
 .stat-light::before  { background: var(--unknown); } .stat-light b  { color: var(--unknown); }
 .stat-noconn::before { background: var(--noconn); }  .stat-noconn b { color: var(--noconn); }
+.stat-shared::before { background: var(--shared); }  .stat-shared b { color: var(--shared); }
 .stat-appeal::before { background: var(--primary); } .stat-appeal b { color: var(--primary); }
 .stat-total::before  { background: var(--ink); }
 .search { max-width: 260px; }
@@ -387,6 +392,8 @@ input:focus, select:focus, textarea:focus {
 .table tbody tr:hover td.act { background: #fafbfd; }
 .table tbody tr[data-href] { cursor: pointer; }
 .link { font-weight: 500; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); cursor: pointer; }
+.link-btn:hover { color: var(--ai); text-decoration: underline; }
 .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; margin: 0; }
 .info-grid div { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line-2); }
 .info-grid dt { color: var(--muted); font-size: 14px; min-width: 72px; padding-top: 1px; }
@@ -542,6 +549,7 @@ details.more .more-body {
 .banner.v-human   { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='240' viewBox='0 0 900 240' fill='none' stroke='white' stroke-opacity='.07' stroke-width='1.2'%3E%3Cpath d='M0 60 C150 20 300 100 450 60 S750 20 900 60'/%3E%3Cpath d='M0 100 C150 60 300 140 450 100 S750 60 900 100'/%3E%3Cpath d='M0 140 C150 100 300 180 450 140 S750 100 900 140'/%3E%3C/svg%3E"), linear-gradient(120deg, #134a37, #1f6b4f 60%, #2f8a66); }
 .banner.v-unknown { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='240' viewBox='0 0 900 240' fill='none' stroke='white' stroke-opacity='.08' stroke-width='1.2'%3E%3Cpath d='M0 60 C150 20 300 100 450 60 S750 20 900 60'/%3E%3Cpath d='M0 100 C150 60 300 140 450 100 S750 60 900 100'/%3E%3Cpath d='M0 140 C150 100 300 180 450 140 S750 100 900 140'/%3E%3C/svg%3E"), linear-gradient(120deg, #6b4210, #95601b 60%, #b67a2a); }
 .banner.v-noconn  { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='240' viewBox='0 0 900 240' fill='none' stroke='white' stroke-opacity='.07' stroke-width='1.2'%3E%3Cpath d='M0 60 C150 20 300 100 450 60 S750 20 900 60'/%3E%3Cpath d='M0 100 C150 60 300 140 450 100 S750 60 900 100'/%3E%3Cpath d='M0 140 C150 100 300 180 450 140 S750 100 900 140'/%3E%3C/svg%3E"), linear-gradient(120deg, #2e3a46, #46576a 60%, #5d7086); }
+.banner.v-shared  { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='240' viewBox='0 0 900 240' fill='none' stroke='white' stroke-opacity='.07' stroke-width='1.2'%3E%3Cpath d='M0 60 C150 20 300 100 450 60 S750 20 900 60'/%3E%3Cpath d='M0 100 C150 60 300 140 450 100 S750 60 900 100'/%3E%3Cpath d='M0 140 C150 100 300 180 450 140 S750 100 900 140'/%3E%3C/svg%3E"), linear-gradient(120deg, #3b1a6b, #5b2a9a 60%, #7c4dbb); }
 .banner-kicker { font-size: 14px; color: rgba(255, 255, 255, .72); margin-bottom: 8px; }
 .banner h1 { font-size: 32px; line-height: 1.25; margin: 0 0 10px; font-weight: 700; }
 .banner p { margin: 0; color: rgba(255, 255, 255, .82); font-size: 16px; max-width: 720px; }
@@ -648,6 +656,9 @@ details.more .more-body {
 .tile-ico.green  { background: var(--human-bg); color: var(--human); }
 .tile-ico.amber  { background: var(--unknown-bg); color: var(--unknown); }
 .tile-ico.gray   { background: var(--noconn-bg); color: var(--noconn); }
+.tile-ico.purple { background: var(--shared-bg); color: var(--shared); }
+.shared-panel { border-left: 4px solid var(--shared); }
+.vm-ids dd { word-break: break-all; font-size: 13px; }
 .tile-label { font-size: 14px; color: var(--muted); }
 .tile-value { font-size: 30px; font-weight: 700; line-height: 1.3; font-family: "Segoe UI", sans-serif; }
 .tile-value small { font-size: 16px; color: var(--muted); font-weight: 500; }

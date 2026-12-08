@@ -104,6 +104,13 @@ CREATE TABLE IF NOT EXISTS appeals (
     FOREIGN KEY (submission_id) REFERENCES submissions(id)
 );
 
+-- 学生名单：名单不为空时，只有名单内学号 + 姓名一致的学生才能提交检测
+CREATE TABLE IF NOT EXISTS roster (
+    student_no TEXT PRIMARY KEY,
+    student_name TEXT NOT NULL,
+    class_name TEXT NOT NULL DEFAULT ''
+);
+
 -- 老师给个别学生单独设置的检测次数（没有记录的学生用全局默认值）
 CREATE TABLE IF NOT EXISTS student_quota (
     student_no TEXT PRIMARY KEY,
@@ -134,6 +141,8 @@ MIGRATIONS = {
     "teacher_feedback": "TEXT NOT NULL DEFAULT ''",
     "teacher_note": "TEXT NOT NULL DEFAULT ''",
     "teacher_reviewed_at": "TEXT NOT NULL DEFAULT ''",
+    # 虚拟机身份特征（JSON，见 vm_identity），用来发现多个学号共用一台虚拟机
+    "vm_ids": "TEXT NOT NULL DEFAULT ''",
 }
 
 
@@ -176,9 +185,40 @@ def get_default_attempts() -> int:
         return DEFAULT_MAX_ATTEMPTS
 
 
-# 计入检测次数的提交：已提交检测（排队/检测中/已完成），但连接虚拟机失败的不算；系统异常（failed）也不算
-COUNTED_SQL = ("status IN ('queued','running','done') AND COALESCE(ai_level,'') != ?")
-NOCONN_VERDICT = "无法链接虚拟机"   # 与 analyzer.VERDICT_NOCONN 一致
+# 计入检测次数的提交：已提交检测（排队/检测中/已完成），但连接虚拟机失败、疑似使用他人虚拟机的不算；系统异常（failed）也不算
+NOCONN_VERDICT = "无法链接虚拟机"     # 与 analyzer.VERDICT_NOCONN 一致
+SHARED_VERDICT = "疑似使用他人虚拟机"  # 与 analyzer.VERDICT_SHARED 一致
+COUNTED_SQL = ("status IN ('queued','running','done') AND COALESCE(ai_level,'') NOT IN ('%s','%s')"
+               % (NOCONN_VERDICT, SHARED_VERDICT))
+
+
+def roster_count(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM roster").fetchone()[0]
+
+
+def roster_lookup(conn, student_no: str):
+    return conn.execute("SELECT * FROM roster WHERE student_no=?", (student_no,)).fetchone()
+
+
+def normalize_name(name: str) -> str:
+    """比较姓名时忽略空格（含全角空格）和姓名中间的点的写法差异。"""
+    return "".join((name or "").split()).replace("·", "·").replace("•", "·").replace(".", "·")
+
+
+def replace_roster(rows: list[tuple[str, str, str]], append: bool = False) -> int:
+    """导入名单：rows 为 (学号, 姓名, 班级)。append=False 时先清空旧名单。返回写入条数。"""
+    with closing(connect()) as conn:
+        if not append:
+            conn.execute("DELETE FROM roster")
+        for no, name, cls in rows:
+            conn.execute(
+                "INSERT INTO roster(student_no, student_name, class_name) VALUES(?, ?, ?) "
+                "ON CONFLICT(student_no) DO UPDATE SET student_name=excluded.student_name, "
+                "class_name=excluded.class_name",
+                (no, name, cls),
+            )
+        conn.commit()
+    return len(rows)
 
 
 def attempt_info(conn, student_no: str) -> dict:
@@ -187,7 +227,7 @@ def attempt_info(conn, student_no: str) -> dict:
     custom = row is not None
     limit = row["max_attempts"] if custom else get_default_attempts()
     used = conn.execute("SELECT COUNT(*) FROM submissions WHERE student_no=? AND " + COUNTED_SQL,
-                        (student_no, NOCONN_VERDICT)).fetchone()[0]
+                        (student_no,)).fetchone()[0]
     running = conn.execute("SELECT COUNT(*) FROM submissions WHERE student_no=? AND status IN ('queued','running')",
                            (student_no,)).fetchone()[0]
     return {"limit": limit, "used": used, "remaining": max(0, limit - used),

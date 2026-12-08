@@ -60,6 +60,8 @@ VERDICT_AI = "是AI生成"
 VERDICT_HUMAN = "不是AI生成"
 VERDICT_UNKNOWN = "无法判定"
 VERDICT_NOCONN = "无法链接虚拟机"
+VERDICT_SHARED = "疑似使用他人虚拟机"   # 这台虚拟机已被其他学号用来检测过（见 vm_identity），不做 AI 检测
+SHARED_VM_MESSAGE = "怀疑使用他人虚拟机检测，请使用自己的设备"
 
 # AI 参与方式
 MODE_AGENT = "AI 直接操作"      # AI 代理进入虚拟机执行，学生基本没动手
@@ -67,7 +69,7 @@ MODE_PARTIAL = "部分 AI 直接操作"  # 学生自己做了一部分，另一�
 MODE_PASTE = "AI 给命令·学生执行"  # 学生把 AI 给的命令复制进终端
 MODE_SUSPECT = "疑似 AI 直接操作"
 MODE_NONE = "未发现"
-VERDICTS = (VERDICT_AI, VERDICT_HUMAN, VERDICT_UNKNOWN, VERDICT_NOCONN)
+VERDICTS = (VERDICT_AI, VERDICT_HUMAN, VERDICT_UNKNOWN, VERDICT_NOCONN, VERDICT_SHARED)
 
 # 反馈状态：给学生和老师看的最终归类（由判定结论 + AI 参与方式推出，不单独存库）
 FB_NOCONN = "无法连接"
@@ -75,13 +77,16 @@ FB_ASSIST = "AI辅助完成"      # 学生自己在终端里操作，但命令�
 FB_SELF = "学生自主完成"      # 各项检测均未发现 AI 参与
 FB_AUTO = "AI自动完成"        # 命令不是从终端输入，而是 AI 通过命令行接口直接下发（D5）
 FB_REVIEW = "待老师复核"      # 证据不足（样本太少/只命中 1 条/规则与大模型冲突/疑似未定性），暂不能归入上面 4 类
-FEEDBACKS = (FB_NOCONN, FB_ASSIST, FB_SELF, FB_AUTO, FB_REVIEW)
+FB_SHARED = "疑似他人虚拟机"  # 用了别的学号检测过的虚拟机
+FEEDBACKS = (FB_NOCONN, FB_ASSIST, FB_SELF, FB_AUTO, FB_REVIEW, FB_SHARED)
 
 
 def feedback_status(verdict: str | None, ai_mode: str | None) -> str:
     """把判定结论 + AI 参与方式归为反馈状态。"""
     if verdict == VERDICT_NOCONN:
         return FB_NOCONN
+    if verdict == VERDICT_SHARED:
+        return FB_SHARED
     if ai_mode in (MODE_AGENT, MODE_PARTIAL):
         return FB_AUTO
     if verdict == VERDICT_AI:
